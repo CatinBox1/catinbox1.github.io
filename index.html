@@ -1,0 +1,921 @@
+<script>
+/* =========================================================
+   КОНСТАНТЫ
+   ========================================================= */
+const VOWELS = 'АЕИОУЫЭЮЯ';
+const VOWEL_WEIGHTS = {А:80, Е:85, И:75, О:110, У:26, Ы:19, Э:3, Ю:6, Я:20};
+const CONSONANT_WEIGHTS = {
+  Б:16, В:45, Г:17, Д:30, Ж:9, З:16, Й:12, К:35, Л:44, М:32,
+  Н:67, П:28, Р:47, С:55, Т:63, Ф:3, Х:10, Ц:5, Ч:14, Ш:7, Щ:4
+};
+const GAME_ALPHABET = 'АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЫЭЮЯ';
+const BIG_NUMBERS = [25, 50, 75, 100];
+const SMALL_POOL = [1,2,3,4,5,6,7,8,9,10,1,2,3,4,5,6,7,8,9,10];
+const CONUNDRUM_WORDS = [
+  'ПРОФЕССОР','ХУДОЖНИЦА','ГЕОГРАФИЯ','ПРАЗДНИКИ','ВОЛШЕБНИК',
+  'УКРАШЕНИЕ','ВЕЛОСИПЕД','КОСМОНАВТ','ПРОГРАММА','ТЕЛЕВИЗОР',
+  'ПРЕЗИДЕНТ','БУТЕРБРОД','МОРОЖЕНОЕ','ШОКОЛАДКА','ПАМЯТНИКИ'
+];
+const VIEWS = ['host','p1','p2','all'];
+
+/* =========================================================
+   СОСТОЯНИЕ
+   ========================================================= */
+const state = {
+  round: 1, phase: 'picking', scores: [0, 0],
+  letters: [], numbers: [], target: null,
+  conundrum: null,
+  conundrumState: { buzz:null, excluded:[], activePlayer:null, revealed:false, remainingTime:0 },
+  answers: ['', ''], answerTimestamps: [0, 0],
+  lastResult: null, showAnswer: false, gameOver: false,
+  timerEndsAt: null, pendingTimerAction: null
+};
+
+let stateInitialized = false;
+let applyingRemote   = false;
+let currentView      = 'all';
+let iAmHost          = false;       // сервер подтвердил права ведущего
+let authError        = null;        // сообщение об ошибке авторизации
+let wsConnected      = false;
+let serverTimeOffset = 0;
+let localTickId      = null;
+let reconnectAttempts= 0;
+let ws               = null;
+let timeSyncInterval = null;
+
+/* =========================================================
+   URL / КЛЮЧ
+   ========================================================= */
+function getHostKey(){
+  const params = new URLSearchParams(location.search);
+  const k = params.get('key');
+  if (k){
+    try { sessionStorage.setItem('cd_host_key', k); } catch {}
+    return k;
+  }
+  try { return sessionStorage.getItem('cd_host_key') || ''; } catch { return ''; }
+}
+
+function wantsHostView(){
+  return currentView === 'host' || currentView === 'all';
+}
+
+function getServerUrl(){
+  const params = new URLSearchParams(location.search);
+  const explicit = params.get('server');
+  if (explicit) return explicit;
+  if (location.protocol === 'file:') return 'ws://localhost:8080';
+  return (location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host;
+}
+
+/* =========================================================
+   WEBSOCKET
+   ========================================================= */
+function connectWS(){
+  updateConnStatus('connecting');
+  try { ws = new WebSocket(getServerUrl()); }
+  catch(e){ scheduleReconnect(); return; }
+
+  ws.onopen = () => {
+    wsConnected = true;
+    reconnectAttempts = 0;
+    updateConnStatus('connected');
+
+    // представление роли
+    ws.send(JSON.stringify({
+      type: 'hello',
+      role: currentView,
+      key: getHostKey()
+    }));
+
+    sendTimePing();
+    clearInterval(timeSyncInterval);
+    timeSyncInterval = setInterval(sendTimePing, 25000);
+  };
+
+  ws.onclose = () => {
+    wsConnected = false;
+    iAmHost = false;
+    updateConnStatus('disconnected');
+    scheduleReconnect();
+  };
+
+  ws.onerror = () => {};
+  ws.onmessage = (evt) => {
+    let data; try { data = JSON.parse(evt.data); } catch { return; }
+    handleServerMessage(data);
+  };
+}
+
+function scheduleReconnect(){
+  const delay = Math.min(8000, 500 * Math.pow(2, reconnectAttempts));
+  reconnectAttempts++;
+  setTimeout(connectWS, delay);
+}
+function sendTimePing(){
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: 'time_ping', clientTime: Date.now() }));
+}
+function serverNow(){ return Date.now() + serverTimeOffset; }
+
+function handleServerMessage(data){
+  if (data.type === 'time_sync'){
+    if (data.clientTime){
+      const rtt = Date.now() - data.clientTime;
+      serverTimeOffset = (data.serverTime + rtt / 2) - Date.now();
+    } else {
+      serverTimeOffset = data.serverTime - Date.now();
+    }
+    return;
+  }
+
+  if (data.type === 'hello_ok'){
+    iAmHost = !!data.isHost;
+    authError = data.authError || null;
+    render();
+    return;
+  }
+
+  if (data.type === 'init_request'){
+    // сервер просит инициализировать — делаем это только если мы хост
+    if (iAmHost) initRound();
+    return;
+  }
+
+  if (data.type === 'state'){
+    applyIncomingState(data.state);
+    return;
+  }
+
+  if (data.type === 'reset'){
+    stateInitialized = false;
+    iAmHost = false;
+    render();
+    // хост запросит init заново через hello после реконнекта; но если мы уже подключены —
+    // просто дождёмся init_request. Для UX переспросим hello:
+    if (ws && ws.readyState === WebSocket.OPEN){
+      ws.send(JSON.stringify({ type: 'hello', role: currentView, key: getHostKey() }));
+    }
+    return;
+  }
+}
+
+function updateConnStatus(status){
+  const dot = document.getElementById('conn-dot');
+  const text = document.getElementById('conn-text');
+  if (!dot || !text) return;
+  dot.className = 'conn-dot';
+  if (status === 'connected'){
+    dot.classList.add('on');
+    text.textContent = iAmHost ? 'Онлайн · Ведущий' : 'Онлайн';
+  } else if (status === 'disconnected'){
+    dot.classList.add('off');
+    text.textContent = 'Нет связи · переподключение…';
+  } else {
+    dot.classList.add('wait');
+    text.textContent = 'Подключение…';
+  }
+}
+
+/* =========================================================
+   ОТПРАВКА / ПРИЁМ STATE
+   ========================================================= */
+function broadcastState(){
+  if (!stateInitialized) return;
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  if (!iAmHost) { console.warn('broadcastState: нет прав ведущего'); return; }
+  ws.send(JSON.stringify({ type: 'state', state }));
+}
+
+function applyIncomingState(incoming){
+  if (applyingRemote || !incoming) return;
+  applyingRemote = true;
+
+  const wasInit = stateInitialized;
+  const before = wasInit ? nonAnswerSnapshot(state) : null;
+
+  const localAns = state.answers.slice();
+  const localTs  = (state.answerTimestamps || [0,0]).slice();
+  const incAns   = incoming.answers || ['', ''];
+  const incTs    = incoming.answerTimestamps || [0, 0];
+
+  Object.assign(state, incoming);
+
+  // слияние ответов по timestamp (на случай гонки — хотя сервер уже слил)
+  const mergedAns = ['', ''], mergedTs = [0, 0];
+  for (let i = 0; i < 2; i++){
+    if (incTs[i] >= localTs[i]) { mergedAns[i] = incAns[i]; mergedTs[i] = incTs[i]; }
+    else                        { mergedAns[i] = localAns[i]; mergedTs[i] = localTs[i]; }
+  }
+  state.answers = mergedAns;
+  state.answerTimestamps = mergedTs;
+  stateInitialized = true;
+
+  const after = nonAnswerSnapshot(state);
+  const nonAnswerChanged = !wasInit || before !== after;
+
+  if (nonAnswerChanged){
+    render();
+    updateLocalTick();
+    if (wsConnected) updateConnStatus('connected');
+  } else {
+    // точечно обновляем поля
+    for (const p of [1, 2]){
+      const val = state.answers[p - 1] || '';
+      for (const id of ['ans' + p, 'p-ans' + p]){
+        const el = document.getElementById(id);
+        if (el && el.value !== val) el.value = val;
+      }
+    }
+    const t = roundType(state.round);
+    if (t === 'letters') updateLettersFeedback();
+    else if (t === 'numbers') updateNumbersFeedback();
+  }
+
+  applyingRemote = false;
+}
+
+function nonAnswerSnapshot(s){
+  return JSON.stringify({
+    round: s.round, phase: s.phase, scores: s.scores,
+    letters: s.letters, numbers: s.numbers, target: s.target,
+    conundrum: s.conundrum, conundrumState: s.conundrumState,
+    lastResult: s.lastResult, showAnswer: s.showAnswer,
+    gameOver: s.gameOver, timerEndsAt: s.timerEndsAt,
+    pendingTimerAction: s.pendingTimerAction
+  });
+}
+
+/* =========================================================
+   ТАЙМЕР (только отображение — переходы делает сервер)
+   ========================================================= */
+function getRemaining(){
+  if (!state.timerEndsAt) return 0;
+  return Math.max(0, (state.timerEndsAt - serverNow()) / 1000);
+}
+function updateLocalTick(){
+  clearInterval(localTickId);
+  localTickId = null;
+  if (!state.timerEndsAt){ updateTimerDisplays(0); return; }
+  localTickId = setInterval(() => {
+    updateTimerDisplays(getRemaining());
+  }, 100);
+  updateTimerDisplays(getRemaining());
+}
+function updateTimerDisplays(remaining){
+  const txt = (remaining || 0).toFixed(1);
+  const low = remaining > 0 && remaining <= 10;
+  ['host-timer','p-timer-1','p-timer-2','pv-timer'].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = txt;
+    el.classList.toggle('low', low);
+  });
+}
+
+/* =========================================================
+   УТИЛИТЫ
+   ========================================================= */
+function roundType(r){
+  if (r <= 10) return r % 2 === 1 ? 'letters' : 'numbers';
+  if (r <= 13) return 'letters';
+  if (r === 14) return 'numbers';
+  return 'conundrum';
+}
+function shuffle(a){
+  for (let i = a.length - 1; i > 0; i--){
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+function pickWeighted(w){
+  const entries = Object.entries(w);
+  const total = entries.reduce((s, e) => s + e[1], 0);
+  let r = Math.random() * total;
+  for (const [ch, wt] of entries){ r -= wt; if (r <= 0) return ch; }
+  return entries[entries.length - 1][0];
+}
+function canMakeWord(word, letters){
+  const pool = {};
+  for (const ch of letters) pool[ch] = (pool[ch] || 0) + 1;
+  for (const ch of word){ if (!pool[ch]) return false; pool[ch]--; }
+  return true;
+}
+function escapeAttr(s){
+  return String(s == null ? '' : s)
+    .replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+function scramble(word){
+  let arr = word.split('');
+  for (let i = 0; i < 200; i++){
+    arr = shuffle(arr.slice());
+    if (arr.join('') !== word) break;
+  }
+  return arr.join('');
+}
+function normalizeWord(w){ return w ? w.trim().toUpperCase().replace(/Ё/g,'Е') : ''; }
+function isValidLetters(w){
+  if (!w) return false;
+  for (const ch of w) if (!GAME_ALPHABET.includes(ch)) return false;
+  return true;
+}
+
+/* =========================================================
+   ЖИЗНЕННЫЙ ЦИКЛ
+   ========================================================= */
+function initRound(){
+  if (!iAmHost) return;
+  stateInitialized = true;
+  state.phase = 'picking';
+  state.letters = [];
+  state.numbers = [];
+  state.target = null;
+  state.answers = ['', ''];
+  state.answerTimestamps = [0, 0];
+  state.lastResult = null;
+  state.showAnswer = false;
+  state.timerEndsAt = null;
+  state.pendingTimerAction = null;
+  state.conundrumState = { buzz:null, excluded:[], activePlayer:null, revealed:false, remainingTime:0 };
+  if (roundType(state.round) === 'conundrum'){
+    const word = CONUNDRUM_WORDS[Math.floor(Math.random() * CONUNDRUM_WORDS.length)];
+    state.conundrum = { word, scrambled: scramble(word) };
+  } else {
+    state.conundrum = null;
+  }
+  broadcastState();
+  render();
+}
+function nextRound(){
+  if (!iAmHost) return;
+  if (state.round >= 15 && state.scores[0] !== state.scores[1]){
+    state.gameOver = true;
+    broadcastState(); render();
+    return;
+  }
+  state.round++;
+  initRound();
+}
+function newGame(){
+  if (!iAmHost) return;
+  if (ws && ws.readyState === WebSocket.OPEN){
+    ws.send(JSON.stringify({ type: 'reset' }));
+  }
+}
+
+/* =========================================================
+   РАУНД С БУКВАМИ
+   ========================================================= */
+function drawLetter(type){
+  if (!iAmHost) return;
+  if (state.letters.length >= 9) return;
+  const ch = type === 'v' ? pickWeighted(VOWEL_WEIGHTS) : pickWeighted(CONSONANT_WEIGHTS);
+  state.letters.push(ch);
+  broadcastState(); render();
+}
+function startRoundTimer(){
+  if (!iAmHost) return;
+  state.answers = ['', ''];
+  state.answerTimestamps = [serverNow(), serverNow()];
+  state.phase = 'running';
+  state.timerEndsAt = serverNow() + 30000;
+  state.pendingTimerAction = 'roundEnd';
+  broadcastState();
+  updateLocalTick();
+  render();
+}
+function scoreLetters(){
+  if (!iAmHost) return;
+  const w1 = normalizeWord(state.answers[0]);
+  const w2 = normalizeWord(state.answers[1]);
+  const v1 = w1 && isValidLetters(w1) && canMakeWord(w1, state.letters);
+  const v2 = w2 && isValidLetters(w2) && canMakeWord(w2, state.letters);
+  const L1 = v1 ? w1.length : 0, L2 = v2 ? w2.length : 0;
+  const maxL = Math.max(L1, L2);
+  let p1 = 0, p2 = 0;
+  if (maxL > 0){
+    if (maxL === 9){ if (L1 === 9) p1 = 18; if (L2 === 9) p2 = 18; }
+    else { if (L1 === maxL) p1 = L1; if (L2 === maxL) p2 = L2; }
+  }
+  state.scores[0] += p1; state.scores[1] += p2;
+  state.lastResult = [p1, p2];
+  state.phase = 'done';
+  broadcastState(); render();
+}
+
+/* =========================================================
+   РАУНД С ЧИСЛАМИ
+   ========================================================= */
+function setupNumbers(bigCount){
+  if (!iAmHost) return;
+  const bigs = shuffle([...BIG_NUMBERS]).slice(0, bigCount);
+  const smalls = shuffle([...SMALL_POOL]).slice(0, 6 - bigCount);
+  state.numbers = [...bigs, ...smalls];
+  state.target = Math.floor(Math.random() * 900) + 100;
+  state.phase = 'picking';
+  state.answers = ['', ''];
+  state.answerTimestamps = [0, 0];
+  broadcastState(); render();
+}
+function resetNumbers(){
+  if (!iAmHost) return;
+  state.numbers = []; state.target = null; state.phase = 'picking';
+  broadcastState(); render();
+}
+function scoreNumbers(){
+  if (!iAmHost) return;
+  const n1 = parseInt(state.answers[0], 10);
+  const n2 = parseInt(state.answers[1], 10);
+  const d1 = isNaN(n1) ? Infinity : Math.abs(n1 - state.target);
+  const d2 = isNaN(n2) ? Infinity : Math.abs(n2 - state.target);
+  const min = Math.min(d1, d2);
+  const pts = d => d === Infinity ? 0 : d === 0 ? 10 : d <= 5 ? 7 : d <= 10 ? 5 : 0;
+  const p1 = d1 === min ? pts(d1) : 0;
+  const p2 = d2 === min ? pts(d2) : 0;
+  state.scores[0] += p1; state.scores[1] += p2;
+  state.lastResult = [p1, p2];
+  state.phase = 'done';
+  broadcastState(); render();
+}
+
+/* =========================================================
+   ГОЛОВОЛОМКА
+   ========================================================= */
+function buzz(player){
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: 'buzz', p: player }));
+}
+function judgeConundrum(correct){
+  if (!iAmHost) return;
+  const cs = state.conundrumState;
+  if (!cs.buzz) return;
+  const p = cs.buzz.player;
+  if (correct){
+    state.scores[p - 1] += 10;
+    state.lastResult = p === 1 ? [10, 0] : [0, 10];
+    state.phase = 'done';
+    cs.revealed = true;
+    cs.buzz = null;
+  } else {
+    cs.excluded.push(p);
+    cs.remainingTime = cs.buzz.remaining;
+    cs.buzz = null;
+    const other = p === 1 ? 2 : 1;
+    if (cs.excluded.includes(other)){
+      state.phase = 'done';
+      state.lastResult = [0, 0];
+    } else {
+      state.phase = 'handover';
+    }
+  }
+  broadcastState(); render();
+}
+function handover(player){
+  if (!iAmHost) return;
+  const cs = state.conundrumState;
+  cs.activePlayer = player;
+  state.phase = 'running';
+  state.timerEndsAt = serverNow() + cs.remainingTime * 1000;
+  state.pendingTimerAction = 'handoverEnd';
+  broadcastState();
+  updateLocalTick();
+  render();
+}
+function judgeTyped(){
+  if (!iAmHost) return;
+  const el = document.getElementById('c-ans');
+  if (!el) return;
+  const val = normalizeWord(el.value);
+  if (!val) return;
+  judgeConundrum(val === state.conundrum.word);
+}
+
+/* =========================================================
+   ВВОД
+   ========================================================= */
+function setAnswer(p, value, source){
+  state.answers[p - 1] = value;
+  state.answerTimestamps[p - 1] = serverNow();
+
+  // локальная синхронизация полей
+  const otherId = source === 'host' ? `p-ans${p}` : `ans${p}`;
+  const other = document.getElementById(otherId);
+  if (other && other.value !== value) other.value = value;
+
+  // отправляем только действие
+  if (ws && ws.readyState === WebSocket.OPEN){
+    ws.send(JSON.stringify({
+      type: 'setAnswer', p, value, ts: state.answerTimestamps[p - 1]
+    }));
+  }
+
+  const t = roundType(state.round);
+  if (t === 'letters') updateLettersFeedback();
+  else if (t === 'numbers') updateNumbersFeedback();
+}
+function updateLettersFeedback(){
+  for (const p of [1, 2]){
+    const el = document.getElementById('fb' + p);
+    if (!el) continue;
+    const w = normalizeWord(state.answers[p - 1]);
+    if (!w){ el.textContent = ''; el.className = 'feedback'; continue; }
+    if (!isValidLetters(w)){ el.textContent = '✗ недопустимые буквы'; el.className = 'feedback bad'; continue; }
+    const ok = canMakeWord(w, state.letters);
+    el.textContent = ok ? `✓ ${w.length} б.` : '✗ нет в наборе';
+    el.className = 'feedback ' + (ok ? 'ok' : 'bad');
+  }
+}
+function updateNumbersFeedback(){
+  for (const p of [1, 2]){
+    const el = document.getElementById('fb' + p);
+    if (!el) continue;
+    const raw = (state.answers[p - 1] || '').trim();
+    if (!raw){ el.textContent = ''; el.className = 'feedback'; continue; }
+    const n = parseInt(raw, 10);
+    if (isNaN(n)){ el.textContent = '✗'; el.className = 'feedback bad'; continue; }
+    const d = Math.abs(n - state.target);
+    el.textContent = d === 0 ? '✓ точно!' : `±${d}`;
+    el.className = 'feedback ' + (d === 0 ? 'ok' : '');
+  }
+}
+
+/* =========================================================
+   РЕНДЕР
+   ========================================================= */
+function render(){
+  const container = document.getElementById('view-container');
+  document.body.classList.toggle('is-host', wantsHostView() && iAmHost);
+
+  // экран ожидания / ошибки авторизации
+  if (!stateInitialized){
+    let msg, icon;
+    if (wantsHostView() && authError){ msg = authError + '. Добавьте ?key=… в адресную строку.'; icon = '🔒'; }
+    else if (!wsConnected){ msg = 'Подключение к серверу…'; icon = '⏳'; }
+    else if (wantsHostView() && !iAmHost){ msg = 'Ожидание подтверждения прав ведущего…'; icon = '⏳'; }
+    else { msg = 'Ожидание ведущего…'; icon = '⏳'; }
+    container.innerHTML = `<div class="waiting">
+      <div class="waiting-icon">${icon}</div>
+      <div class="waiting-text">${msg}</div>
+    </div>`;
+    return;
+  }
+
+  if (state.gameOver){ container.innerHTML = gameOverHTML(); return; }
+
+  const active = document.activeElement;
+  const activeId = active && active.id;
+  const selStart = active && active.selectionStart;
+  const selEnd = active && active.selectionEnd;
+
+  if (currentView === 'host'){
+    container.innerHTML = `<section class="host" id="host-panel"></section>`;
+    renderHost();
+  } else if (currentView === 'p1' || currentView === 'p2'){
+    const p = currentView === 'p1' ? 1 : 2;
+    const t = roundType(state.round);
+    const typeName = t === 'letters' ? 'Раунд с буквами' : t === 'numbers' ? 'Раунд с числами' : 'Головоломка';
+    container.innerHTML = `
+      <div class="single-player-wrap">
+        <div class="player-view-header">
+          <div>
+            <div class="pv-round">Раунд ${state.round} / 15</div>
+            <div class="pv-type">${typeName}</div>
+          </div>
+          <div class="pv-timer" id="pv-timer">${getRemaining().toFixed(1)}</div>
+        </div>
+        <section class="player p${p} full" id="player${p}"></section>
+      </div>`;
+    renderPlayer(p);
+  } else {
+    container.innerHTML = `
+      <section class="host" id="host-panel"></section>
+      <div class="players">
+        <section class="player p1" id="player1"></section>
+        <section class="player p2" id="player2"></section>
+      </div>`;
+    renderHost();
+    renderPlayer(1);
+    renderPlayer(2);
+  }
+
+  if (activeId){
+    const el = document.getElementById(activeId);
+    if (el && el.focus){
+      el.focus();
+      if (selStart != null && el.setSelectionRange){
+        try { el.setSelectionRange(selStart, selEnd); } catch {}
+      }
+    }
+  }
+  updateTimerDisplays(getRemaining());
+  updateConnStatus(wsConnected ? 'connected' : 'disconnected');
+}
+
+function renderHost(){
+  const host = document.getElementById('host-panel');
+  if (!host) return;
+  const t = roundType(state.round);
+  const typeName = t === 'letters' ? 'Раунд с буквами' : t === 'numbers' ? 'Раунд с числами' : 'Головоломка';
+  const strip = Array.from({length:15}, (_, i) => {
+    const r = i + 1, tt = roundType(r);
+    const cls = r === state.round ? 'current' : (r < state.round ? 'past' : '');
+    const letter = tt === 'letters' ? 'Б' : tt === 'numbers' ? 'Ч' : 'Г';
+    return `<div class="rchip ${tt} ${cls}" title="Раунд ${r}">${letter}</div>`;
+  }).join('');
+
+  host.innerHTML = `
+    <div class="host-header">
+      <div>
+        <div class="round-num">Раунд ${state.round} <span class="of">/ 15</span></div>
+        <div class="round-type">${typeName}</div>
+      </div>
+      <div class="timer-box" id="host-timer">${getRemaining().toFixed(1)}</div>
+      <div class="scores">
+        <div class="score-pill p1">Игрок 1 <b>${state.scores[0]}</b></div>
+        <div class="score-pill p2">Игрок 2 <b>${state.scores[1]}</b></div>
+      </div>
+    </div>
+    <div class="round-strip">${strip}</div>
+    <div class="host-body">
+      ${t === 'letters' ? lettersHostHTML() : t === 'numbers' ? numbersHostHTML() : conundrumHostHTML()}
+    </div>`;
+  updateTimerDisplays(getRemaining());
+}
+
+function renderPlayer(p){
+  const el = document.getElementById('player' + p);
+  if (el) el.innerHTML = playerHTML(p);
+}
+
+function gameOverHTML(){
+  const [s1, s2] = state.scores;
+  const msg = s1 > s2 ? '🏆 Победил Игрок 1!' : s2 > s1 ? '🏆 Победил Игрок 2!' : 'Ничья!';
+  return `<div class="game-over">
+    <h1>Игра окончена</h1>
+    <div class="final-scores">
+      <div class="fs p1">Игрок 1<b>${s1}</b></div>
+      <div class="fs p2">Игрок 2<b>${s2}</b></div>
+    </div>
+    <div class="winner">${msg}</div>
+    ${iAmHost ? `<button class="btn btn-start" onclick="newGame()">Новая игра</button>` : ''}
+  </div>`;
+}
+
+/* ---------- ХОСТ: HTML ---------- */
+function lettersHostHTML(){
+  const v = state.letters.filter(c => VOWELS.includes(c)).length;
+  const c = state.letters.length - v;
+  const full = state.letters.length === 9;
+  const tiles = Array.from({length:9}, (_, i) => {
+    const ch = state.letters[i] || '';
+    return `<div class="tile ${ch ? 'filled' : ''}">${ch}</div>`;
+  }).join('');
+
+  const canControl = iAmHost;
+  let controls = '';
+  if (!full){
+    controls = `
+      <div class="btn-row">
+        <button class="btn btn-vowel" onclick="drawLetter('v')" ${(v >= 5 || !canControl) ? 'disabled' : ''}>Гласная</button>
+        <button class="btn btn-consonant" onclick="drawLetter('c')" ${(c >= 6 || !canControl) ? 'disabled' : ''}>Согласная</button>
+      </div>
+      <div class="hint">Гласных: ${v} · Согласных: ${c}<br>Минимум: 3 гласных, 4 согласных.</div>`;
+  } else if (state.phase === 'picking'){
+    controls = `<button class="btn btn-start" onclick="startRoundTimer()" ${canControl ? '' : 'disabled'}>▶ Начать отсчёт (30 с)</button>`;
+  } else if (state.phase === 'answers'){
+    controls = `
+      <div class="answers">
+        <div class="ans-row">
+          <label class="p1-label">Игрок 1</label>
+          <input id="ans1" class="word-input" value="${escapeAttr(state.answers[0])}"
+                 placeholder="слово игрока 1" oninput="setAnswer(1, this.value, 'host')">
+          <span class="feedback" id="fb1"></span>
+        </div>
+        <div class="ans-row">
+          <label class="p2-label">Игрок 2</label>
+          <input id="ans2" class="word-input" value="${escapeAttr(state.answers[1])}"
+                 placeholder="слово игрока 2" oninput="setAnswer(2, this.value, 'host')">
+          <span class="feedback" id="fb2"></span>
+        </div>
+        <button class="btn btn-score" onclick="scoreLetters()" ${canControl ? '' : 'disabled'}>Начислить очки</button>
+      </div>`;
+  } else if (state.phase === 'done'){
+    controls = doneHTML();
+  }
+  return `<div class="board">${tiles}</div><div class="controls">${controls}</div>`;
+}
+
+function numbersHostHTML(){
+  const canControl = iAmHost;
+  if (!state.numbers.length){
+    return `<div class="controls">
+      <div class="hint">Сколько «больших» чисел взять?<br>Остальные будут маленькими (1–10, каждая не более 2 раз).</div>
+      <div class="btn-row">
+        ${[0,1,2,3,4].map(n => `<button class="btn" onclick="setupNumbers(${n})" ${canControl ? '' : 'disabled'}>${n}</button>`).join('')}
+      </div>
+    </div>`;
+  }
+  const tiles = state.numbers.map(n => `<div class="tile num filled">${n}</div>`).join('');
+  let controls = '';
+  if (state.phase === 'picking'){
+    controls = `<div class="btn-row">
+      <button class="btn btn-start" onclick="startRoundTimer()" ${canControl ? '' : 'disabled'}>▶ Начать отсчёт (30 с)</button>
+      <button class="btn btn-ghost" onclick="resetNumbers()" ${canControl ? '' : 'disabled'}>Сбросить набор</button>
+    </div>`;
+  } else if (state.phase === 'answers'){
+    controls = `
+      <div class="answers">
+        <div class="ans-row">
+          <label class="p1-label">Игрок 1</label>
+          <input id="ans1" type="number" class="word-input" value="${escapeAttr(state.answers[0])}"
+                 placeholder="результат" oninput="setAnswer(1, this.value, 'host')">
+          <span class="feedback" id="fb1"></span>
+        </div>
+        <div class="ans-row">
+          <label class="p2-label">Игрок 2</label>
+          <input id="ans2" type="number" class="word-input" value="${escapeAttr(state.answers[1])}"
+                 placeholder="результат" oninput="setAnswer(2, this.value, 'host')">
+          <span class="feedback" id="fb2"></span>
+        </div>
+        <button class="btn btn-score" onclick="scoreNumbers()" ${canControl ? '' : 'disabled'}>Начислить очки</button>
+      </div>`;
+  } else if (state.phase === 'done'){
+    controls = doneHTML();
+  }
+  return `<div class="target-box">Цель: <b>${state.target}</b></div>
+          <div class="board">${tiles}</div>
+          <div class="controls">${controls}</div>`;
+}
+
+function conundrumHostHTML(){
+  const cs = state.conundrumState, c = state.conundrum;
+  const canControl = iAmHost;
+  const tiles = c ? c.scrambled.split('').map(ch => `<div class="tile filled">${ch}</div>`).join('') : '';
+  let status = '';
+  if (cs.buzz) status = `<div class="buzz-info">🔔 Игрок ${cs.buzz.player} нажал! Осталось: <b>${cs.buzz.remaining.toFixed(1)} с</b></div>`;
+  if (cs.excluded.length) status += `<div class="hint">Выбыли: ${cs.excluded.map(p => 'Игрок ' + p).join(', ')}</div>`;
+
+  let answerBlock;
+  if (state.showAnswer || state.phase === 'done'){
+    answerBlock = `<div class="answer-reveal">Ответ: ${c ? c.word : ''}</div>`;
+  } else {
+    answerBlock = `<div style="text-align:center"><button class="btn btn-ghost" onclick="state.showAnswer=true;broadcastState();render()" ${canControl ? '' : 'disabled'}>👁 Показать ответ</button></div>`;
+  }
+
+  let controls = '';
+  if (state.phase === 'picking'){
+    controls = `<button class="btn btn-start" onclick="startRoundTimer()" ${canControl ? '' : 'disabled'}>▶ Начать отсчёт (30 с)</button>`;
+  } else if (state.phase === 'answers' && cs.buzz){
+    controls = `<div class="answers">
+      <div class="ans-row">
+        <label>Ответ игрока ${cs.buzz.player}</label>
+        <input id="c-ans" class="word-input" placeholder="слово"
+               onkeydown="if(event.key==='Enter')judgeTyped()">
+        <button class="btn ok" onclick="judgeTyped()" ${canControl ? '' : 'disabled'}>Проверить ✓</button>
+        <button class="btn bad" onclick="judgeConundrum(false)" ${canControl ? '' : 'disabled'}>Неверно ✗</button>
+      </div>
+      <div class="hint">Введите слово и нажмите «Проверить» (или Enter). «Неверно» — передать время сопернику.</div>
+    </div>`;
+  } else if (state.phase === 'handover'){
+    const other = cs.excluded.includes(1) ? 2 : 1;
+    const last = cs.excluded[cs.excluded.length - 1];
+    controls = `<div class="buzz-info">Игрок ${last} ответил неверно.</div>
+      <button class="btn btn-start" onclick="handover(${other})" ${canControl ? '' : 'disabled'}>
+        Дать игроку ${other} оставшиеся ${cs.remainingTime.toFixed(1)} с
+      </button>`;
+  } else if (state.phase === 'running'){
+    controls = `<div class="hint">Идёт отсчёт — игроки нажимают «СТОП» на своих панелях.</div>`;
+  } else if (state.phase === 'done'){
+    controls = doneHTML();
+  }
+  return `<div class="board">${tiles}</div>${status}${answerBlock}<div class="controls">${controls}</div>`;
+}
+
+function doneHTML(){
+  const r = state.lastResult || [0, 0];
+  return `<div class="done-msg">
+    <div class="result-line">Игрок 1: <b class="p1c">+${r[0]}</b> &nbsp;·&nbsp; Игрок 2: <b class="p2c">+${r[1]}</b></div>
+    <button class="btn btn-next" onclick="nextRound()" ${iAmHost ? '' : 'disabled'}>
+      ${state.round >= 15 && state.scores[0] !== state.scores[1] ? 'Показать итоги 🏆' : 'Следующий раунд →'}
+    </button>
+  </div>`;
+}
+
+/* ---------- ПАНЕЛЬ ИГРОКА ---------- */
+function playerHTML(p){
+  const t = roundType(state.round);
+  const score = state.scores[p - 1];
+  let body = '';
+
+  if (t === 'letters'){
+    const tiles = Array.from({length:9}, (_, i) => {
+      const ch = state.letters[i] || '';
+      return `<div class="tile ${ch ? 'filled' : ''}">${ch}</div>`;
+    }).join('');
+    body = `<div class="p-board">${tiles}</div>`;
+    if (state.phase === 'running' || state.phase === 'answers'){
+      const dis = state.phase === 'answers' ? 'disabled' : '';
+      body += `<input class="p-input" id="p-ans${p}"
+                 value="${escapeAttr(state.answers[p - 1] || '')}"
+                 placeholder="Ваше слово" ${dis}
+                 oninput="setAnswer(${p}, this.value, 'player')">`;
+    } else if (state.phase === 'picking'){
+      body += `<div class="p-wait">Ожидание набора букв…</div>`;
+    } else if (state.phase === 'done'){
+      const r = (state.lastResult || [0,0])[p - 1];
+      body += `<div class="p-wait">Раунд окончен · +${r} очк.</div>`;
+    }
+  }
+  else if (t === 'numbers'){
+    if (!state.numbers.length){
+      body = `<div class="p-wait">Ожидание набора чисел…</div>`;
+    } else {
+      const tiles = state.numbers.map(n => `<div class="tile num filled">${n}</div>`).join('');
+      body = `<div class="p-target">Цель: <b>${state.target}</b></div>
+              <div class="p-board small">${tiles}</div>`;
+      if (state.phase === 'running' || state.phase === 'answers'){
+        const dis = state.phase === 'answers' ? 'disabled' : '';
+        body += `<input class="p-input" type="number" id="p-ans${p}"
+                   value="${escapeAttr(state.answers[p - 1] || '')}"
+                   placeholder="Ваш результат" ${dis}
+                   oninput="setAnswer(${p}, this.value, 'player')">`;
+      } else if (state.phase === 'done'){
+        const r = (state.lastResult || [0,0])[p - 1];
+        body += `<div class="p-wait">Раунд окончен · +${r} очк.</div>`;
+      }
+    }
+  }
+  else {
+    if (!state.conundrum){
+      body = `<div class="p-wait">…</div>`;
+    } else {
+      const tiles = state.conundrum.scrambled.split('').map(ch => `<div class="tile filled">${ch}</div>`).join('');
+      body = `<div class="p-board">${tiles}</div>`;
+      const cs = state.conundrumState;
+      const canBuzz = state.phase === 'running'
+        && !cs.buzz && !cs.excluded.includes(p)
+        && (!cs.activePlayer || cs.activePlayer === p);
+      let label = 'СТОП';
+      if (cs.excluded.includes(p)) label = 'ВЫ ОТВЕТИЛИ';
+      else if (cs.activePlayer && cs.activePlayer !== p) label = 'НЕ ВАШ ХОД';
+      else if (cs.buzz) label = 'ОТВЕТ…';
+      else if (state.phase === 'done') label = 'РАУНД ОКОНЧЕН';
+      body += `<button class="buzz-btn" onclick="buzz(${p})" ${canBuzz ? '' : 'disabled'}>${label}</button>`;
+    }
+  }
+
+  return `<div class="p-head">
+    <div class="p-name p${p}">Игрок ${p}</div>
+    <div class="p-timer" id="p-timer-${p}">${getRemaining().toFixed(1)}</div>
+    <div class="p-score">${score}</div>
+  </div>
+  <div class="p-body">${body}</div>`;
+}
+
+/* =========================================================
+   НАВИГАЦИЯ
+   ========================================================= */
+function setView(view){
+  if (!VIEWS.includes(view)) return;
+  const prev = currentView;
+  currentView = view;
+  if (location.hash !== '#' + view) history.replaceState(null, '', '#' + view);
+  updateNavActive();
+  // при смене роли — переотправляем hello
+  if (prev !== view && ws && ws.readyState === WebSocket.OPEN){
+    iAmHost = false;
+    authError = null;
+    ws.send(JSON.stringify({ type: 'hello', role: currentView, key: getHostKey() }));
+  }
+  render();
+}
+function updateNavActive(){
+  document.querySelectorAll('.nav-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.view === currentView);
+  });
+  document.body.classList.toggle('is-host', wantsHostView() && iAmHost);
+}
+function initFromHash(){
+  const hash = location.hash.slice(1);
+  currentView = VIEWS.includes(hash) ? hash : 'all';
+  updateNavActive();
+}
+document.querySelectorAll('.nav-btn').forEach(b => {
+  b.addEventListener('click', () => setView(b.dataset.view));
+});
+window.addEventListener('hashchange', () => {
+  const hash = location.hash.slice(1);
+  if (VIEWS.includes(hash)){ currentView = hash; updateNavActive(); render(); }
+});
+
+/* =========================================================
+   BOOT
+   ========================================================= */
+function boot(){
+  initFromHash();
+  render();
+  connectWS();
+}
+boot();
+</script>
