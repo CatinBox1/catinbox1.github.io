@@ -248,6 +248,24 @@
     .pv-timer{font-size:30px}
     .nav-title{font-size:14px}
   }
+  .btn-back{
+  display:inline-flex; align-items:center; gap:4px;
+  padding:4px 10px; border-radius:7px; font-size:12px; font-weight:700;
+  background:transparent; border:1px solid #2a4a7a; color:var(--muted);
+  cursor:pointer; margin-left:12px; vertical-align:middle; letter-spacing:0;
+  transition: all .15s;
+}
+.btn-back:hover:not(:disabled){color:#fff; background:#16304f; border-color:var(--accent)}
+.btn-back:disabled{opacity:.3; cursor:not-allowed}
+
+.score-edit-btn{
+  padding:3px 7px; border-radius:5px; font-size:11px; cursor:pointer;
+  background:transparent; border:1px solid #24406b; color:var(--muted);
+  margin-left:4px; font-weight:700; line-height:1;
+  transition: all .15s;
+}
+.score-edit-btn:hover:not(:disabled){color:var(--accent); border-color:var(--accent); background:rgba(240,180,41,.1)}
+.score-edit-btn:disabled{opacity:.4; cursor:not-allowed}
 </style>
 </head>
 <body>
@@ -289,6 +307,7 @@ const state = {
   conundrumState: { buzz:null, excluded:[], activePlayer:null, revealed:false, remainingTime:0 },
   answers: ['', ''], answerTimestamps: [0, 0],
   lastResult: null, showAnswer: false, gameOver: false,
+  scoreSnapshots: null,           // ← НОВОЕ: { [round]: [p1, p2] } — счёт на старте каждого раунда
   timerEndsAt: null, pendingTimerAction: null
 };
 
@@ -420,35 +439,40 @@ function updateConnStatus(status){
 /* =========================================================
    ОТПРАВКА / ПРИЁМ STATE
    ========================================================= */
-function broadcastState(){
+function broadcastState(reset){
   if (!stateInitialized) return;
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
   if (!iAmHost) { console.warn('broadcastState: нет прав ведущего'); return; }
-  ws.send(JSON.stringify({ type: 'state', state }));
+  const payload = reset ? { ...state, _fullReset: true } : state;
+  ws.send(JSON.stringify({ type: 'state', state: payload }));
 }
 
 function applyIncomingState(incoming){
   if (applyingRemote || !incoming) return;
   applyingRemote = true;
+  
 
-  const wasInit = stateInitialized;
-  const before = wasInit ? nonAnswerSnapshot(state) : null;
+const isReset = incoming._fullReset === true;
+delete incoming._fullReset;
 
-  const localAns = state.answers.slice();
-  const localTs  = (state.answerTimestamps || [0,0]).slice();
-  const incAns   = incoming.answers || ['', ''];
-  const incTs    = incoming.answerTimestamps || [0, 0];
+const wasInit = stateInitialized;
+const before = wasInit ? nonAnswerSnapshot(state) : null;
 
-  Object.assign(state, incoming);
+const localAns = state.answers.slice();
+const localTs  = (state.answerTimestamps || [0,0]).slice();
+const incAns   = incoming.answers || ['', ''];
+const incTs    = incoming.answerTimestamps || [0, 0];
 
-  const mergedAns = ['', ''], mergedTs = [0, 0];
-  for (let i = 0; i < 2; i++){
-    if (incTs[i] >= localTs[i]) { mergedAns[i] = incAns[i]; mergedTs[i] = incTs[i]; }
-    else                        { mergedAns[i] = localAns[i]; mergedTs[i] = localTs[i]; }
-  }
-  state.answers = mergedAns;
-  state.answerTimestamps = mergedTs;
-  stateInitialized = true;
+Object.assign(state, incoming);
+
+const mergedAns = ['', ''], mergedTs = [0, 0];
+for (let i = 0; i < 2; i++){
+  if (isReset || incTs[i] >= localTs[i]) { mergedAns[i] = incAns[i]; mergedTs[i] = incTs[i]; }
+  else                                   { mergedAns[i] = localAns[i]; mergedTs[i] = localTs[i]; }
+}
+state.answers = mergedAns;
+state.answerTimestamps = mergedTs;
+stateInitialized = true;
 
   const after = nonAnswerSnapshot(state);
   const nonAnswerChanged = !wasInit || before !== after;
@@ -563,6 +587,13 @@ function isValidLetters(w){
 function initRound(){
   if (!iAmHost) return;
   stateInitialized = true;
+
+  // Снимок счёта на старте раунда (если ещё не сохранён)
+  if (!state.scoreSnapshots) state.scoreSnapshots = {};
+  if (!state.scoreSnapshots[state.round]) {
+    state.scoreSnapshots[state.round] = [...state.scores];
+  }
+
   state.phase = 'picking';
   state.letters = [];
   state.numbers = [];
@@ -580,24 +611,8 @@ function initRound(){
   } else {
     state.conundrum = null;
   }
-  broadcastState();
+  broadcastState(true);   // ← full reset
   render();
-}
-function nextRound(){
-  if (!iAmHost) return;
-  if (state.round >= 15 && state.scores[0] !== state.scores[1]){
-    state.gameOver = true;
-    broadcastState(); render();
-    return;
-  }
-  state.round++;
-  initRound();
-}
-function newGame(){
-  if (!iAmHost) return;
-  if (ws && ws.readyState === WebSocket.OPEN){
-    ws.send(JSON.stringify({ type: 'reset' }));
-  }
 }
 
 /* =========================================================
