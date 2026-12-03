@@ -1,0 +1,1165 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Countdown — Онлайн</title>
+<style>
+  :root{
+    --line:#24406b; --line2:#2f5a96; --accent:#f0b429;
+    --tile-text:#0b1b34; --text:#e8eef7; --muted:#8aa0bd;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%; margin:0}
+  body{
+    font-family:'Segoe UI',Roboto,system-ui,sans-serif;
+    background:radial-gradient(circle at 50% -10%, #1a3563 0%, #0a1730 45%, #050b16 100%);
+    color:var(--text); min-height:100vh; -webkit-font-smoothing:antialiased;
+  }
+
+  /* ---------- NAV ---------- */
+  .view-nav{
+    display:flex; align-items:center; gap:14px; flex-wrap:wrap;
+    padding:12px 18px; background:rgba(7,18,35,.85); backdrop-filter:blur(8px);
+    border-bottom:1px solid rgba(255,255,255,.08);
+    position:sticky; top:0; z-index:50;
+  }
+  .nav-title{font-size:17px; font-weight:900; letter-spacing:1.5px; color:var(--accent); text-transform:uppercase}
+  .nav-tabs{display:flex; gap:6px; flex-wrap:wrap}
+  .nav-btn{
+    padding:8px 16px; border-radius:9px; cursor:pointer; font-size:13px; font-weight:700;
+    background:transparent; color:var(--muted); border:1px solid #1e3a60; transition:.15s;
+  }
+  .nav-btn:hover{color:#fff; background:#14283f}
+  .nav-btn.active{background:var(--accent); color:#2b1d00; border-color:#ffd45e; box-shadow:0 0 12px rgba(240,180,41,.4)}
+  .conn-status{display:flex; align-items:center; gap:8px; font-size:12px; font-weight:700; color:var(--muted)}
+  .conn-dot{width:10px; height:10px; border-radius:50%; background:#666}
+  .conn-dot.on{background:#4fd193; box-shadow:0 0 8px rgba(79,209,147,.7)}
+  .conn-dot.off{background:#ff5a4d; box-shadow:0 0 8px rgba(255,90,77,.7)}
+  .conn-dot.wait{background:#f0b429; animation:blink 1s infinite}
+  @keyframes blink{50%{opacity:.4}}
+  .nav-reset{
+    margin-left:auto; padding:8px 16px; border-radius:9px; cursor:pointer;
+    font-size:13px; font-weight:700; color:#ff7b64;
+    background:transparent; border:1px solid rgba(192,68,47,.5);
+  }
+  .nav-reset:hover{background:rgba(192,68,47,.15)}
+  body:not(.is-host) .nav-reset{display:none}
+
+  /* ---------- LAYOUT ---------- */
+  #view-container{max-width:1420px; margin:0 auto; padding:18px; display:flex; flex-direction:column; gap:16px}
+
+  /* ---------- HOST ---------- */
+  .host{
+    background:linear-gradient(180deg,#173463 0%, #0d1e38 100%);
+    border:1px solid var(--line); border-radius:18px; padding:18px 22px 22px;
+    box-shadow:0 18px 45px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.06);
+  }
+  .host-header{
+    display:flex; align-items:center; justify-content:space-between; gap:18px;
+    flex-wrap:wrap; padding-bottom:14px; border-bottom:1px solid rgba(255,255,255,.08);
+  }
+  .round-num{font-size:26px; font-weight:800}
+  .round-num .of{font-size:15px; color:var(--muted); font-weight:600}
+  .round-type{font-size:14px; color:var(--accent); font-weight:700; text-transform:uppercase; letter-spacing:1.5px; margin-top:2px}
+  .timer-box{
+    font-size:46px; font-weight:900; font-variant-numeric:tabular-nums;
+    color:var(--accent); min-width:170px; text-align:center;
+    text-shadow:0 0 22px rgba(240,180,41,.35);
+  }
+  .timer-box.low{color:#ff5a4d; text-shadow:0 0 22px rgba(255,90,77,.5); animation:pulse .55s infinite alternate}
+  @keyframes pulse{from{transform:scale(1)}to{transform:scale(1.07)}}
+  .scores{display:flex; gap:10px}
+  .score-pill{
+    padding:10px 18px; border-radius:12px; font-size:15px; font-weight:600;
+    background:#0b1c34; border:1px solid var(--line); display:flex; align-items:center; gap:10px;
+  }
+  .score-pill b{font-size:22px; font-weight:900}
+  .score-pill.p1{border-color:rgba(46,158,107,.55)} .score-pill.p1 b{color:#4fd193}
+  .score-pill.p2{border-color:rgba(192,68,47,.55)} .score-pill.p2 b{color:#ff7b64}
+
+  .round-strip{display:flex; gap:6px; flex-wrap:wrap; margin:14px 0 4px}
+  .rchip{
+    width:26px; height:26px; border-radius:7px; display:flex; align-items:center; justify-content:center;
+    font-size:11px; font-weight:800; color:var(--muted);
+    background:#0a1a30; border:1px solid #1c3557;
+  }
+  .rchip.letters{color:#7fb4ff; border-color:#20406c}
+  .rchip.numbers{color:#ffd07a; border-color:#4a3a1a}
+  .rchip.conundrum{color:#ff9c8a; border-color:#4a2320}
+  .rchip.past{opacity:.42}
+  .rchip.current{transform:scale(1.18); background:var(--accent); color:#2b1d00; border-color:#ffd45e; box-shadow:0 0 14px rgba(240,180,41,.6)}
+
+  .host-body{margin-top:16px}
+  .board{display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin:6px 0 18px}
+
+  .tile{
+    width:62px; height:72px; border-radius:9px; background:#132a4a; color:#2c4a75;
+    display:flex; align-items:center; justify-content:center;
+    font-size:30px; font-weight:900; font-family:Georgia,'PT Serif',serif;
+    border:2px solid #1f3a60; transition:.15s;
+  }
+  .tile.filled{
+    background:linear-gradient(180deg,#fdfdf8,#e6e6dc); color:var(--tile-text); border-color:#fff;
+    box-shadow:0 5px 0 #a9a9a0, 0 8px 14px rgba(0,0,0,.4);
+    animation:pop .22s ease-out;
+  }
+  @keyframes pop{from{transform:scale(.6); opacity:.2}to{transform:scale(1); opacity:1}}
+  .tile.num{font-size:28px}
+
+  .controls{display:flex; flex-direction:column; align-items:center; gap:12px}
+  .btn-row{display:flex; gap:12px; flex-wrap:wrap; justify-content:center}
+
+  .btn{
+    padding:11px 22px; border-radius:11px; cursor:pointer; font-size:15px; font-weight:700;
+    border:1px solid var(--line2); background:linear-gradient(180deg,#22497c,#173559);
+    color:#fff; transition:.15s;
+  }
+  .btn:hover:not(:disabled){background:linear-gradient(180deg,#2c5c9b,#1d4270); transform:translateY(-1px)}
+  .btn:disabled{opacity:.3; cursor:not-allowed; transform:none}
+  .btn-vowel{background:linear-gradient(180deg,#8e2f6b,#5e1b45); border-color:#b04a8b}
+  .btn-vowel:hover:not(:disabled){background:linear-gradient(180deg,#a83b80,#74245a)}
+  .btn-consonant{background:linear-gradient(180deg,#2a5f8e,#17415f); border-color:#3d7cb3}
+  .btn-consonant:hover:not(:disabled){background:linear-gradient(180deg,#3574ab,#1d4f74)}
+  .btn-start{background:linear-gradient(180deg,#ffcf52,#e0a010); color:#2b1d00; border-color:#ffe08a; font-size:17px; padding:13px 30px; box-shadow:0 5px 0 #9a6b00}
+  .btn-start:hover:not(:disabled){background:linear-gradient(180deg,#ffdc7a,#f0ad14); transform:translateY(-1px)}
+  .btn-start:active:not(:disabled){transform:translateY(3px); box-shadow:0 2px 0 #9a6b00}
+  .btn-score{background:linear-gradient(180deg,#2e9e6b,#1c6d49); border-color:#3fc78c; font-size:16px}
+  .btn-score:hover:not(:disabled){background:linear-gradient(180deg,#37b87c,#22825a)}
+  .btn-next{background:linear-gradient(180deg,#3b6fd4,#254a99); border-color:#5c8ef0; font-size:16px}
+  .btn-ghost{background:transparent; border-color:#2a4a7a; color:var(--muted); font-size:13px; padding:8px 14px}
+  .btn-ghost:hover:not(:disabled){color:#fff; background:#16304f}
+  .btn.ok{background:linear-gradient(180deg,#2e9e6b,#1c6d49); border-color:#3fc78c}
+  .btn.bad{background:linear-gradient(180deg,#c0442f,#8a2a1b); border-color:#e0614a}
+
+  .hint{font-size:13px; color:var(--muted); text-align:center; line-height:1.5}
+  .answers{width:100%; max-width:760px; display:flex; flex-direction:column; gap:12px}
+  .ans-row{display:flex; align-items:center; gap:12px; flex-wrap:wrap}
+  .ans-row label{min-width:120px; font-weight:700; font-size:14px}
+  .p1-label{color:#4fd193} .p2-label{color:#ff7b64}
+  .word-input{
+    flex:1; min-width:180px; padding:11px 14px; border-radius:10px;
+    background:#08182c; border:1px solid #24406b; color:#fff;
+    font-size:17px; font-weight:700; letter-spacing:1px; text-transform:uppercase; outline:none;
+  }
+  .word-input:focus{border-color:var(--accent); box-shadow:0 0 0 3px rgba(240,180,41,.15)}
+  .word-input:disabled{opacity:.6}
+  input[type=number].word-input{text-transform:none; letter-spacing:0}
+  .feedback{font-size:14px; font-weight:700; min-width:110px}
+  .feedback.ok{color:#4fd193} .feedback.bad{color:#ff7b64}
+
+  .target-box{text-align:center; font-size:20px; color:var(--muted); margin-bottom:12px}
+  .target-box b{font-size:34px; color:var(--accent); font-weight:900; margin-left:8px; font-variant-numeric:tabular-nums}
+
+  .buzz-info{
+    text-align:center; font-size:17px; font-weight:700; color:var(--accent);
+    background:rgba(240,180,41,.09); border:1px solid rgba(240,180,41,.3);
+    padding:10px 16px; border-radius:10px; margin:10px auto; max-width:620px;
+  }
+  .buzz-info b{font-size:20px}
+  .answer-reveal{text-align:center; font-size:16px; color:#9fe0c0; margin:8px 0; letter-spacing:2px; font-weight:700}
+  .result-line{font-size:17px; font-weight:700; color:var(--muted)}
+  .result-line b{font-size:22px}
+  .p1c{color:#4fd193} .p2c{color:#ff7b64}
+  .done-msg{display:flex; flex-direction:column; align-items:center; gap:12px}
+
+  /* ---------- PLAYERS ---------- */
+  .players{display:grid; grid-template-columns:1fr 1fr; gap:16px}
+  .player{
+    background:linear-gradient(180deg,#12294b 0%, #081625 100%);
+    border:2px solid #1e3a60; border-radius:18px; padding:16px;
+    box-shadow:0 14px 34px rgba(0,0,0,.45);
+    display:flex; flex-direction:column; gap:14px; min-height:330px;
+  }
+  .player.p1{border-color:rgba(46,158,107,.45)} .player.p2{border-color:rgba(192,68,47,.45)}
+  .player.full{min-height:480px; padding:26px}
+  .p-head{display:flex; align-items:center; justify-content:space-between; gap:12px}
+  .p-name{font-size:16px; font-weight:800; letter-spacing:1px; text-transform:uppercase}
+  .p-name.p1{color:#4fd193} .p-name.p2{color:#ff7b64}
+  .p-score{
+    font-size:26px; font-weight:900; font-variant-numeric:tabular-nums; min-width:52px;
+    text-align:center; background:#071527; border:1px solid #1e3a60; border-radius:10px; padding:2px 12px;
+  }
+  .p-timer{font-size:24px; font-weight:900; color:var(--accent); font-variant-numeric:tabular-nums; min-width:80px; text-align:center}
+  .p-timer.low{color:#ff5a4d}
+  .p-body{display:flex; flex-direction:column; gap:12px; align-items:center; flex:1; justify-content:center}
+  .p-board{display:flex; gap:6px; justify-content:center; flex-wrap:wrap}
+  .p-board .tile{width:44px; height:54px; font-size:22px; border-radius:7px; box-shadow:0 4px 0 #a9a9a0}
+  .p-board.small .tile{width:50px; height:50px; font-size:19px; font-family:inherit; font-weight:800}
+  .player.full .p-board .tile{width:56px; height:68px; font-size:28px}
+  .player.full .p-board.small .tile{width:62px; height:62px; font-size:23px}
+  .p-target{font-size:15px; color:var(--muted)}
+  .p-target b{color:var(--accent); font-size:22px; margin-left:6px; font-variant-numeric:tabular-nums}
+  .p-input{
+    width:100%; max-width:360px; padding:12px 16px; border-radius:10px;
+    background:#071527; border:1px solid #24406b; color:#fff;
+    font-size:17px; font-weight:700; letter-spacing:1px; text-transform:uppercase;
+    outline:none; text-align:center;
+  }
+  .p-input:focus{border-color:var(--accent)}
+  .p-input:disabled{opacity:.55}
+  input[type=number].p-input{text-transform:none; letter-spacing:0}
+  .p-wait{color:var(--muted); font-size:14px; font-style:italic}
+  .buzz-btn{
+    width:100%; max-width:380px; padding:22px; margin-top:6px;
+    font-size:23px; font-weight:900; letter-spacing:3px; color:#fff;
+    border:none; border-radius:14px; cursor:pointer;
+    background:linear-gradient(180deg,#ff5a4d,#b3221a);
+    box-shadow:0 7px 0 #7a120c; transition:transform .07s, box-shadow .07s;
+  }
+  .buzz-btn:hover:not(:disabled){background:linear-gradient(180deg,#ff756a,#c92b21)}
+  .buzz-btn:active:not(:disabled){transform:translateY(5px); box-shadow:0 2px 0 #7a120c}
+  .buzz-btn:disabled{background:linear-gradient(180deg,#2a3854,#1a2438); box-shadow:0 7px 0 #101725; color:#5d6d88; cursor:not-allowed}
+
+  .single-player-wrap{max-width:720px; margin:0 auto; width:100%; display:flex; flex-direction:column; gap:16px}
+  .player-view-header{
+    display:flex; align-items:center; justify-content:space-between; gap:16px;
+    padding:14px 22px; border-radius:14px;
+    background:linear-gradient(180deg,#173463,#0d1e38); border:1px solid var(--line);
+  }
+  .pv-round{font-size:22px; font-weight:800}
+  .pv-type{font-size:13px; color:var(--accent); font-weight:700; text-transform:uppercase; letter-spacing:1.5px}
+  .pv-timer{font-size:40px; font-weight:900; color:var(--accent); font-variant-numeric:tabular-nums; text-shadow:0 0 20px rgba(240,180,41,.4)}
+  .pv-timer.low{color:#ff5a4d; animation:pulse .55s infinite alternate}
+
+  .waiting{
+    text-align:center; padding:80px 20px; color:var(--muted);
+    display:flex; flex-direction:column; align-items:center; gap:20px;
+  }
+  .waiting-icon{font-size:56px; animation:blink 1.5s infinite}
+  .waiting-text{font-size:18px; font-weight:600}
+
+  /* ---------- GAME OVER ---------- */
+  .game-over{text-align:center; padding:26px 10px}
+  .game-over h1{margin:0 0 22px; font-size:34px; letter-spacing:2px}
+  .final-scores{display:flex; gap:22px; justify-content:center; margin-bottom:24px; flex-wrap:wrap}
+  .fs{padding:18px 40px; border-radius:16px; background:#0a1a30; border:2px solid var(--line); font-size:16px; font-weight:700; display:flex; flex-direction:column; gap:6px}
+  .fs b{font-size:44px; font-weight:900}
+  .fs.p1{border-color:rgba(46,158,107,.6)} .fs.p1 b{color:#4fd193}
+  .fs.p2{border-color:rgba(192,68,47,.6)} .fs.p2 b{color:#ff7b64}
+  .winner{font-size:26px; font-weight:900; color:var(--accent); margin-bottom:24px}
+
+  @media (max-width:900px){
+    .players{grid-template-columns:1fr}
+    .timer-box{font-size:34px; min-width:120px}
+    .tile{width:46px; height:56px; font-size:24px}
+    .p-board .tile{width:36px; height:46px; font-size:19px}
+    .player.full .p-board .tile{width:44px; height:54px; font-size:22px}
+    .pv-timer{font-size:30px}
+    .nav-title{font-size:14px}
+  }
+</style>
+</head>
+<body>
+
+<header class="view-nav">
+  <div class="nav-title">Countdown</div>
+  <div class="nav-tabs" id="nav-tabs">
+    <button class="nav-btn" data-view="host">Ведущий</button>
+    <button class="nav-btn" data-view="p1">Игрок 1</button>
+    <button class="nav-btn" data-view="p2">Игрок 2</button>
+    <button class="nav-btn" data-view="all">Все панели</button>
+  </div>
+  <div class="conn-status" id="conn-status">
+    <span class="conn-dot wait" id="conn-dot"></span>
+    <span id="conn-text">Подключение…</span>
+  </div>
+  <button class="nav-reset" id="new-game-btn" onclick="newGame()">Новая игра</button>
+</header>
+
+<main id="view-container"></main>
+
+<script>
+/* =========================================================
+   КОНСТАНТЫ
+   ========================================================= */
+const VOWELS = 'АЕИОУЫЭЮЯ';
+const VOWEL_WEIGHTS = {А:80, Е:85, И:75, О:110, У:26, Ы:19, Э:3, Ю:6, Я:20};
+const CONSONANT_WEIGHTS = {
+  Б:16, В:45, Г:17, Д:30, Ж:9, З:16, Й:12, К:35, Л:44, М:32,
+  Н:67, П:28, Р:47, С:55, Т:63, Ф:3, Х:10, Ц:5, Ч:14, Ш:7, Щ:4
+};
+const GAME_ALPHABET = 'АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЫЭЮЯ';
+const BIG_NUMBERS = [25, 50, 75, 100];
+const SMALL_POOL = [1,2,3,4,5,6,7,8,9,10,1,2,3,4,5,6,7,8,9,10];
+const CONUNDRUM_WORDS = [
+  'ПРОФЕССОР','ХУДОЖНИЦА','ГЕОГРАФИЯ','ПРАЗДНИКИ','ВОЛШЕБНИК',
+  'УКРАШЕНИЕ','ВЕЛОСИПЕД','КОСМОНАВТ','ПРОГРАММА','ТЕЛЕВИЗОР',
+  'ПРЕЗИДЕНТ','БУТЕРБРОД','МОРОЖЕНОЕ','ШОКОЛАДКА','ПАМЯТНИКИ'
+];
+const VIEWS = ['host','p1','p2','all'];
+
+/* =========================================================
+   СОСТОЯНИЕ
+   ========================================================= */
+const state = {
+  round: 1, phase: 'picking', scores: [0, 0],
+  letters: [], numbers: [], target: null,
+  conundrum: null,
+  conundrumState: { buzz:null, excluded:[], activePlayer:null, revealed:false, remainingTime:0 },
+  answers: ['', ''], answerTimestamps: [0, 0],
+  lastResult: null, showAnswer: false, gameOver: false,
+  timerEndsAt: null, pendingTimerAction: null
+};
+
+let stateInitialized = false;
+let applyingRemote   = false;
+let currentView      = 'all';
+let iAmHost          = false;
+let authError        = null;
+let wsConnected      = false;
+let serverTimeOffset = 0;
+let localTickId      = null;
+let reconnectAttempts= 0;
+let ws               = null;
+let timeSyncInterval = null;
+
+/* =========================================================
+   URL / КЛЮЧ
+   ========================================================= */
+function getHostKey(){
+  const params = new URLSearchParams(location.search);
+  const k = params.get('key');
+  if (k){
+    try { sessionStorage.setItem('cd_host_key', k); } catch {}
+    return k;
+  }
+  try { return sessionStorage.getItem('cd_host_key') || ''; } catch { return ''; }
+}
+function wantsHostView(){ return currentView === 'host' || currentView === 'all'; }
+
+function getServerUrl(){
+  const params = new URLSearchParams(location.search);
+  const explicit = params.get('server');
+  if (explicit) return explicit;
+  if (location.protocol === 'file:') return 'ws://localhost:8080';
+  return (location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host;
+}
+
+/* =========================================================
+   WEBSOCKET
+   ========================================================= */
+function connectWS(){
+  updateConnStatus('connecting');
+  try { ws = new WebSocket(getServerUrl()); }
+  catch(e){ scheduleReconnect(); return; }
+
+  ws.onopen = () => {
+    wsConnected = true;
+    reconnectAttempts = 0;
+    updateConnStatus('connected');
+    ws.send(JSON.stringify({ type: 'hello', role: currentView, key: getHostKey() }));
+    sendTimePing();
+    clearInterval(timeSyncInterval);
+    timeSyncInterval = setInterval(sendTimePing, 25000);
+  };
+  ws.onclose = () => {
+    wsConnected = false; iAmHost = false;
+    updateConnStatus('disconnected');
+    scheduleReconnect();
+  };
+  ws.onerror = () => {};
+  ws.onmessage = (evt) => {
+    let data; try { data = JSON.parse(evt.data); } catch { return; }
+    handleServerMessage(data);
+  };
+}
+function scheduleReconnect(){
+  const delay = Math.min(8000, 500 * Math.pow(2, reconnectAttempts));
+  reconnectAttempts++;
+  setTimeout(connectWS, delay);
+}
+function sendTimePing(){
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: 'time_ping', clientTime: Date.now() }));
+}
+function serverNow(){ return Date.now() + serverTimeOffset; }
+
+function handleServerMessage(data){
+  if (data.type === 'time_sync'){
+    if (data.clientTime){
+      const rtt = Date.now() - data.clientTime;
+      serverTimeOffset = (data.serverTime + rtt / 2) - Date.now();
+    } else {
+      serverTimeOffset = data.serverTime - Date.now();
+    }
+    return;
+  }
+  if (data.type === 'hello_ok'){
+    iAmHost = !!data.isHost;
+    authError = data.authError || null;
+    render();
+    return;
+  }
+  if (data.type === 'init_request'){
+    if (iAmHost) initRound();
+    return;
+  }
+  if (data.type === 'state'){
+    applyIncomingState(data.state);
+    return;
+  }
+  if (data.type === 'reset'){
+    stateInitialized = false;
+    iAmHost = false;
+    render();
+    if (ws && ws.readyState === WebSocket.OPEN){
+      ws.send(JSON.stringify({ type: 'hello', role: currentView, key: getHostKey() }));
+    }
+    return;
+  }
+}
+
+function updateConnStatus(status){
+  const dot = document.getElementById('conn-dot');
+  const text = document.getElementById('conn-text');
+  if (!dot || !text) return;
+  dot.className = 'conn-dot';
+  if (status === 'connected'){
+    dot.classList.add('on');
+    text.textContent = iAmHost ? 'Онлайн · Ведущий' : 'Онлайн';
+  } else if (status === 'disconnected'){
+    dot.classList.add('off');
+    text.textContent = 'Нет связи · переподключение…';
+  } else {
+    dot.classList.add('wait');
+    text.textContent = 'Подключение…';
+  }
+}
+
+/* =========================================================
+   ОТПРАВКА / ПРИЁМ STATE
+   ========================================================= */
+function broadcastState(){
+  if (!stateInitialized) return;
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  if (!iAmHost) { console.warn('broadcastState: нет прав ведущего'); return; }
+  ws.send(JSON.stringify({ type: 'state', state }));
+}
+
+function applyIncomingState(incoming){
+  if (applyingRemote || !incoming) return;
+  applyingRemote = true;
+
+  const wasInit = stateInitialized;
+  const before = wasInit ? nonAnswerSnapshot(state) : null;
+
+  const localAns = state.answers.slice();
+  const localTs  = (state.answerTimestamps || [0,0]).slice();
+  const incAns   = incoming.answers || ['', ''];
+  const incTs    = incoming.answerTimestamps || [0, 0];
+
+  Object.assign(state, incoming);
+
+  const mergedAns = ['', ''], mergedTs = [0, 0];
+  for (let i = 0; i < 2; i++){
+    if (incTs[i] >= localTs[i]) { mergedAns[i] = incAns[i]; mergedTs[i] = incTs[i]; }
+    else                        { mergedAns[i] = localAns[i]; mergedTs[i] = localTs[i]; }
+  }
+  state.answers = mergedAns;
+  state.answerTimestamps = mergedTs;
+  stateInitialized = true;
+
+  const after = nonAnswerSnapshot(state);
+  const nonAnswerChanged = !wasInit || before !== after;
+
+  if (nonAnswerChanged){
+    render();
+    updateLocalTick();
+  } else {
+    for (const p of [1, 2]){
+      const val = state.answers[p - 1] || '';
+      for (const id of ['ans' + p, 'p-ans' + p]){
+        const el = document.getElementById(id);
+        if (el && el.value !== val) el.value = val;
+      }
+    }
+    const t = roundType(state.round);
+    if (t === 'letters') updateLettersFeedback();
+    else if (t === 'numbers') updateNumbersFeedback();
+  }
+  applyingRemote = false;
+}
+
+function nonAnswerSnapshot(s){
+  return JSON.stringify({
+    round: s.round, phase: s.phase, scores: s.scores,
+    letters: s.letters, numbers: s.numbers, target: s.target,
+    conundrum: s.conundrum, conundrumState: s.conundrumState,
+    lastResult: s.lastResult, showAnswer: s.showAnswer,
+    gameOver: s.gameOver, timerEndsAt: s.timerEndsAt,
+    pendingTimerAction: s.pendingTimerAction
+  });
+}
+
+/* =========================================================
+   ТАЙМЕР (только отображение)
+   ========================================================= */
+function getRemaining(){
+  if (!state.timerEndsAt) return 0;
+  return Math.max(0, (state.timerEndsAt - serverNow()) / 1000);
+}
+function updateLocalTick(){
+  clearInterval(localTickId);
+  localTickId = null;
+  if (!state.timerEndsAt){ updateTimerDisplays(0); return; }
+  localTickId = setInterval(() => {
+    updateTimerDisplays(getRemaining());
+  }, 100);
+  updateTimerDisplays(getRemaining());
+}
+function updateTimerDisplays(remaining){
+  const txt = (remaining || 0).toFixed(1);
+  const low = remaining > 0 && remaining <= 10;
+  ['host-timer','p-timer-1','p-timer-2','pv-timer'].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = txt;
+    el.classList.toggle('low', low);
+  });
+}
+
+/* =========================================================
+   УТИЛИТЫ
+   ========================================================= */
+function roundType(r){
+  if (r <= 10) return r % 2 === 1 ? 'letters' : 'numbers';
+  if (r <= 13) return 'letters';
+  if (r === 14) return 'numbers';
+  return 'conundrum';
+}
+function shuffle(a){
+  for (let i = a.length - 1; i > 0; i--){
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+function pickWeighted(w){
+  const entries = Object.entries(w);
+  const total = entries.reduce((s, e) => s + e[1], 0);
+  let r = Math.random() * total;
+  for (const [ch, wt] of entries){ r -= wt; if (r <= 0) return ch; }
+  return entries[entries.length - 1][0];
+}
+function canMakeWord(word, letters){
+  const pool = {};
+  for (const ch of letters) pool[ch] = (pool[ch] || 0) + 1;
+  for (const ch of word){ if (!pool[ch]) return false; pool[ch]--; }
+  return true;
+}
+function escapeAttr(s){
+  return String(s == null ? '' : s)
+    .replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+function scramble(word){
+  let arr = word.split('');
+  for (let i = 0; i < 200; i++){
+    arr = shuffle(arr.slice());
+    if (arr.join('') !== word) break;
+  }
+  return arr.join('');
+}
+function normalizeWord(w){ return w ? w.trim().toUpperCase().replace(/Ё/g,'Е') : ''; }
+function isValidLetters(w){
+  if (!w) return false;
+  for (const ch of w) if (!GAME_ALPHABET.includes(ch)) return false;
+  return true;
+}
+
+/* =========================================================
+   ЖИЗНЕННЫЙ ЦИКЛ
+   ========================================================= */
+function initRound(){
+  if (!iAmHost) return;
+  stateInitialized = true;
+  state.phase = 'picking';
+  state.letters = [];
+  state.numbers = [];
+  state.target = null;
+  state.answers = ['', ''];
+  state.answerTimestamps = [0, 0];
+  state.lastResult = null;
+  state.showAnswer = false;
+  state.timerEndsAt = null;
+  state.pendingTimerAction = null;
+  state.conundrumState = { buzz:null, excluded:[], activePlayer:null, revealed:false, remainingTime:0 };
+  if (roundType(state.round) === 'conundrum'){
+    const word = CONUNDRUM_WORDS[Math.floor(Math.random() * CONUNDRUM_WORDS.length)];
+    state.conundrum = { word, scrambled: scramble(word) };
+  } else {
+    state.conundrum = null;
+  }
+  broadcastState();
+  render();
+}
+function nextRound(){
+  if (!iAmHost) return;
+  if (state.round >= 15 && state.scores[0] !== state.scores[1]){
+    state.gameOver = true;
+    broadcastState(); render();
+    return;
+  }
+  state.round++;
+  initRound();
+}
+function newGame(){
+  if (!iAmHost) return;
+  if (ws && ws.readyState === WebSocket.OPEN){
+    ws.send(JSON.stringify({ type: 'reset' }));
+  }
+}
+
+/* =========================================================
+   РАУНД С БУКВАМИ
+   ========================================================= */
+function drawLetter(type){
+  if (!iAmHost) return;
+  if (state.letters.length >= 9) return;
+  const ch = type === 'v' ? pickWeighted(VOWEL_WEIGHTS) : pickWeighted(CONSONANT_WEIGHTS);
+  state.letters.push(ch);
+  broadcastState(); render();
+}
+function startRoundTimer(){
+  if (!iAmHost) return;
+  state.answers = ['', ''];
+  state.answerTimestamps = [serverNow(), serverNow()];
+  state.phase = 'running';
+  state.timerEndsAt = serverNow() + 30000;
+  state.pendingTimerAction = 'roundEnd';
+  broadcastState();
+  updateLocalTick();
+  render();
+}
+function scoreLetters(){
+  if (!iAmHost) return;
+  const w1 = normalizeWord(state.answers[0]);
+  const w2 = normalizeWord(state.answers[1]);
+  const v1 = w1 && isValidLetters(w1) && canMakeWord(w1, state.letters);
+  const v2 = w2 && isValidLetters(w2) && canMakeWord(w2, state.letters);
+  const L1 = v1 ? w1.length : 0, L2 = v2 ? w2.length : 0;
+  const maxL = Math.max(L1, L2);
+  let p1 = 0, p2 = 0;
+  if (maxL > 0){
+    if (maxL === 9){ if (L1 === 9) p1 = 18; if (L2 === 9) p2 = 18; }
+    else { if (L1 === maxL) p1 = L1; if (L2 === maxL) p2 = L2; }
+  }
+  state.scores[0] += p1; state.scores[1] += p2;
+  state.lastResult = [p1, p2];
+  state.phase = 'done';
+  broadcastState(); render();
+}
+
+/* =========================================================
+   РАУНД С ЧИСЛАМИ
+   ========================================================= */
+function setupNumbers(bigCount){
+  if (!iAmHost) return;
+  const bigs = shuffle([...BIG_NUMBERS]).slice(0, bigCount);
+  const smalls = shuffle([...SMALL_POOL]).slice(0, 6 - bigCount);
+  state.numbers = [...bigs, ...smalls];
+  state.target = Math.floor(Math.random() * 900) + 100;
+  state.phase = 'picking';
+  state.answers = ['', ''];
+  state.answerTimestamps = [0, 0];
+  broadcastState(); render();
+}
+function resetNumbers(){
+  if (!iAmHost) return;
+  state.numbers = []; state.target = null; state.phase = 'picking';
+  broadcastState(); render();
+}
+function scoreNumbers(){
+  if (!iAmHost) return;
+  const n1 = parseInt(state.answers[0], 10);
+  const n2 = parseInt(state.answers[1], 10);
+  const d1 = isNaN(n1) ? Infinity : Math.abs(n1 - state.target);
+  const d2 = isNaN(n2) ? Infinity : Math.abs(n2 - state.target);
+  const min = Math.min(d1, d2);
+  const pts = d => d === Infinity ? 0 : d === 0 ? 10 : d <= 5 ? 7 : d <= 10 ? 5 : 0;
+  const p1 = d1 === min ? pts(d1) : 0;
+  const p2 = d2 === min ? pts(d2) : 0;
+  state.scores[0] += p1; state.scores[1] += p2;
+  state.lastResult = [p1, p2];
+  state.phase = 'done';
+  broadcastState(); render();
+}
+
+/* =========================================================
+   ГОЛОВОЛОМКА
+   ========================================================= */
+function buzz(player){
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: 'buzz', p: player }));
+}
+function judgeConundrum(correct){
+  if (!iAmHost) return;
+  const cs = state.conundrumState;
+  if (!cs.buzz) return;
+  const p = cs.buzz.player;
+  if (correct){
+    state.scores[p - 1] += 10;
+    state.lastResult = p === 1 ? [10, 0] : [0, 10];
+    state.phase = 'done';
+    cs.revealed = true;
+    cs.buzz = null;
+  } else {
+    cs.excluded.push(p);
+    cs.remainingTime = cs.buzz.remaining;
+    cs.buzz = null;
+    const other = p === 1 ? 2 : 1;
+    if (cs.excluded.includes(other)){
+      state.phase = 'done';
+      state.lastResult = [0, 0];
+    } else {
+      state.phase = 'handover';
+    }
+  }
+  broadcastState(); render();
+}
+function handover(player){
+  if (!iAmHost) return;
+  const cs = state.conundrumState;
+  cs.activePlayer = player;
+  state.phase = 'running';
+  state.timerEndsAt = serverNow() + cs.remainingTime * 1000;
+  state.pendingTimerAction = 'handoverEnd';
+  broadcastState();
+  updateLocalTick();
+  render();
+}
+function judgeTyped(){
+  if (!iAmHost) return;
+  const el = document.getElementById('c-ans');
+  if (!el) return;
+  const val = normalizeWord(el.value);
+  if (!val) return;
+  judgeConundrum(val === state.conundrum.word);
+}
+
+/* =========================================================
+   ВВОД
+   ========================================================= */
+function setAnswer(p, value, source){
+  state.answers[p - 1] = value;
+  state.answerTimestamps[p - 1] = serverNow();
+
+  const otherId = source === 'host' ? `p-ans${p}` : `ans${p}`;
+  const other = document.getElementById(otherId);
+  if (other && other.value !== value) other.value = value;
+
+  if (ws && ws.readyState === WebSocket.OPEN){
+    ws.send(JSON.stringify({
+      type: 'setAnswer', p, value, ts: state.answerTimestamps[p - 1]
+    }));
+  }
+
+  const t = roundType(state.round);
+  if (t === 'letters') updateLettersFeedback();
+  else if (t === 'numbers') updateNumbersFeedback();
+}
+function updateLettersFeedback(){
+  for (const p of [1, 2]){
+    const el = document.getElementById('fb' + p);
+    if (!el) continue;
+    const w = normalizeWord(state.answers[p - 1]);
+    if (!w){ el.textContent = ''; el.className = 'feedback'; continue; }
+    if (!isValidLetters(w)){ el.textContent = '✗ недопустимые буквы'; el.className = 'feedback bad'; continue; }
+    const ok = canMakeWord(w, state.letters);
+    el.textContent = ok ? `✓ ${w.length} б.` : '✗ нет в наборе';
+    el.className = 'feedback ' + (ok ? 'ok' : 'bad');
+  }
+}
+function updateNumbersFeedback(){
+  for (const p of [1, 2]){
+    const el = document.getElementById('fb' + p);
+    if (!el) continue;
+    const raw = (state.answers[p - 1] || '').trim();
+    if (!raw){ el.textContent = ''; el.className = 'feedback'; continue; }
+    const n = parseInt(raw, 10);
+    if (isNaN(n)){ el.textContent = '✗'; el.className = 'feedback bad'; continue; }
+    const d = Math.abs(n - state.target);
+    el.textContent = d === 0 ? '✓ точно!' : `±${d}`;
+    el.className = 'feedback ' + (d === 0 ? 'ok' : '');
+  }
+}
+
+/* =========================================================
+   РЕНДЕР
+   ========================================================= */
+function render(){
+  const container = document.getElementById('view-container');
+  if (!container) return;
+  document.body.classList.toggle('is-host', wantsHostView() && iAmHost);
+
+  if (!stateInitialized){
+    let msg, icon;
+    if (wantsHostView() && authError){ msg = authError + '. Добавьте ?key=… в адресную строку.'; icon = '🔒'; }
+    else if (!wsConnected){ msg = 'Подключение к серверу…'; icon = '⏳'; }
+    else if (wantsHostView() && !iAmHost){ msg = 'Ожидание подтверждения прав ведущего…'; icon = '⏳'; }
+    else { msg = 'Ожидание ведущего…'; icon = '⏳'; }
+    container.innerHTML = `<div class="waiting">
+      <div class="waiting-icon">${icon}</div>
+      <div class="waiting-text">${msg}</div>
+    </div>`;
+    return;
+  }
+
+  if (state.gameOver){ container.innerHTML = gameOverHTML(); return; }
+
+  const active = document.activeElement;
+  const activeId = active && active.id;
+  const selStart = active && active.selectionStart;
+  const selEnd = active && active.selectionEnd;
+
+  if (currentView === 'host'){
+    container.innerHTML = `<section class="host" id="host-panel"></section>`;
+    renderHost();
+  } else if (currentView === 'p1' || currentView === 'p2'){
+    const p = currentView === 'p1' ? 1 : 2;
+    const t = roundType(state.round);
+    const typeName = t === 'letters' ? 'Раунд с буквами' : t === 'numbers' ? 'Раунд с числами' : 'Головоломка';
+    container.innerHTML = `
+      <div class="single-player-wrap">
+        <div class="player-view-header">
+          <div>
+            <div class="pv-round">Раунд ${state.round} / 15</div>
+            <div class="pv-type">${typeName}</div>
+          </div>
+          <div class="pv-timer" id="pv-timer">${getRemaining().toFixed(1)}</div>
+        </div>
+        <section class="player p${p} full" id="player${p}"></section>
+      </div>`;
+    renderPlayer(p);
+  } else {
+    container.innerHTML = `
+      <section class="host" id="host-panel"></section>
+      <div class="players">
+        <section class="player p1" id="player1"></section>
+        <section class="player p2" id="player2"></section>
+      </div>`;
+    renderHost();
+    renderPlayer(1);
+    renderPlayer(2);
+  }
+
+  if (activeId){
+    const el = document.getElementById(activeId);
+    if (el && el.focus){
+      el.focus();
+      if (selStart != null && el.setSelectionRange){
+        try { el.setSelectionRange(selStart, selEnd); } catch {}
+      }
+    }
+  }
+  updateTimerDisplays(getRemaining());
+  updateConnStatus(wsConnected ? 'connected' : 'disconnected');
+}
+
+function renderHost(){
+  const host = document.getElementById('host-panel');
+  if (!host) return;
+  const t = roundType(state.round);
+  const typeName = t === 'letters' ? 'Раунд с буквами' : t === 'numbers' ? 'Раунд с числами' : 'Головоломка';
+  const strip = Array.from({length:15}, (_, i) => {
+    const r = i + 1, tt = roundType(r);
+    const cls = r === state.round ? 'current' : (r < state.round ? 'past' : '');
+    const letter = tt === 'letters' ? 'Б' : tt === 'numbers' ? 'Ч' : 'Г';
+    return `<div class="rchip ${tt} ${cls}" title="Раунд ${r}">${letter}</div>`;
+  }).join('');
+
+  host.innerHTML = `
+    <div class="host-header">
+      <div>
+        <div class="round-num">Раунд ${state.round} <span class="of">/ 15</span></div>
+        <div class="round-type">${typeName}</div>
+      </div>
+      <div class="timer-box" id="host-timer">${getRemaining().toFixed(1)}</div>
+      <div class="scores">
+        <div class="score-pill p1">Игрок 1 <b>${state.scores[0]}</b></div>
+        <div class="score-pill p2">Игрок 2 <b>${state.scores[1]}</b></div>
+      </div>
+    </div>
+    <div class="round-strip">${strip}</div>
+    <div class="host-body">
+      ${t === 'letters' ? lettersHostHTML() : t === 'numbers' ? numbersHostHTML() : conundrumHostHTML()}
+    </div>`;
+  updateTimerDisplays(getRemaining());
+}
+
+function renderPlayer(p){
+  const el = document.getElementById('player' + p);
+  if (el) el.innerHTML = playerHTML(p);
+}
+
+function gameOverHTML(){
+  const [s1, s2] = state.scores;
+  const msg = s1 > s2 ? '🏆 Победил Игрок 1!' : s2 > s1 ? '🏆 Победил Игрок 2!' : 'Ничья!';
+  return `<div class="game-over">
+    <h1>Игра окончена</h1>
+    <div class="final-scores">
+      <div class="fs p1">Игрок 1<b>${s1}</b></div>
+      <div class="fs p2">Игрок 2<b>${s2}</b></div>
+    </div>
+    <div class="winner">${msg}</div>
+    ${iAmHost ? `<button class="btn btn-start" onclick="newGame()">Новая игра</button>` : ''}
+  </div>`;
+}
+
+/* ---------- ХОСТ: HTML ---------- */
+function lettersHostHTML(){
+  const v = state.letters.filter(c => VOWELS.includes(c)).length;
+  const c = state.letters.length - v;
+  const full = state.letters.length === 9;
+  const tiles = Array.from({length:9}, (_, i) => {
+    const ch = state.letters[i] || '';
+    return `<div class="tile ${ch ? 'filled' : ''}">${ch}</div>`;
+  }).join('');
+  const canControl = iAmHost;
+  let controls = '';
+  if (!full){
+    controls = `
+      <div class="btn-row">
+        <button class="btn btn-vowel" onclick="drawLetter('v')" ${(v >= 5 || !canControl) ? 'disabled' : ''}>Гласная</button>
+        <button class="btn btn-consonant" onclick="drawLetter('c')" ${(c >= 6 || !canControl) ? 'disabled' : ''}>Согласная</button>
+      </div>
+      <div class="hint">Гласных: ${v} · Согласных: ${c}<br>Минимум: 3 гласных, 4 согласных.</div>`;
+  } else if (state.phase === 'picking'){
+    controls = `<button class="btn btn-start" onclick="startRoundTimer()" ${canControl ? '' : 'disabled'}>▶ Начать отсчёт (30 с)</button>`;
+  } else if (state.phase === 'answers'){
+    controls = `
+      <div class="answers">
+        <div class="ans-row">
+          <label class="p1-label">Игрок 1</label>
+          <input id="ans1" class="word-input" value="${escapeAttr(state.answers[0])}"
+                 placeholder="слово игрока 1" oninput="setAnswer(1, this.value, 'host')">
+          <span class="feedback" id="fb1"></span>
+        </div>
+        <div class="ans-row">
+          <label class="p2-label">Игрок 2</label>
+          <input id="ans2" class="word-input" value="${escapeAttr(state.answers[1])}"
+                 placeholder="слово игрока 2" oninput="setAnswer(2, this.value, 'host')">
+          <span class="feedback" id="fb2"></span>
+        </div>
+        <button class="btn btn-score" onclick="scoreLetters()" ${canControl ? '' : 'disabled'}>Начислить очки</button>
+      </div>`;
+  } else if (state.phase === 'done'){
+    controls = doneHTML();
+  }
+  return `<div class="board">${tiles}</div><div class="controls">${controls}</div>`;
+}
+
+function numbersHostHTML(){
+  const canControl = iAmHost;
+  if (!state.numbers.length){
+    return `<div class="controls">
+      <div class="hint">Сколько «больших» чисел взять?<br>Остальные будут маленькими (1–10, каждая не более 2 раз).</div>
+      <div class="btn-row">
+        ${[0,1,2,3,4].map(n => `<button class="btn" onclick="setupNumbers(${n})" ${canControl ? '' : 'disabled'}>${n}</button>`).join('')}
+      </div>
+    </div>`;
+  }
+  const tiles = state.numbers.map(n => `<div class="tile num filled">${n}</div>`).join('');
+  let controls = '';
+  if (state.phase === 'picking'){
+    controls = `<div class="btn-row">
+      <button class="btn btn-start" onclick="startRoundTimer()" ${canControl ? '' : 'disabled'}>▶ Начать отсчёт (30 с)</button>
+      <button class="btn btn-ghost" onclick="resetNumbers()" ${canControl ? '' : 'disabled'}>Сбросить набор</button>
+    </div>`;
+  } else if (state.phase === 'answers'){
+    controls = `
+      <div class="answers">
+        <div class="ans-row">
+          <label class="p1-label">Игрок 1</label>
+          <input id="ans1" type="number" class="word-input" value="${escapeAttr(state.answers[0])}"
+                 placeholder="результат" oninput="setAnswer(1, this.value, 'host')">
+          <span class="feedback" id="fb1"></span>
+        </div>
+        <div class="ans-row">
+          <label class="p2-label">Игрок 2</label>
+          <input id="ans2" type="number" class="word-input" value="${escapeAttr(state.answers[1])}"
+                 placeholder="результат" oninput="setAnswer(2, this.value, 'host')">
+          <span class="feedback" id="fb2"></span>
+        </div>
+        <button class="btn btn-score" onclick="scoreNumbers()" ${canControl ? '' : 'disabled'}>Начислить очки</button>
+      </div>`;
+  } else if (state.phase === 'done'){
+    controls = doneHTML();
+  }
+  return `<div class="target-box">Цель: <b>${state.target}</b></div>
+          <div class="board">${tiles}</div>
+          <div class="controls">${controls}</div>`;
+}
+
+function conundrumHostHTML(){
+  const cs = state.conundrumState, c = state.conundrum;
+  const canControl = iAmHost;
+  const tiles = c ? c.scrambled.split('').map(ch => `<div class="tile filled">${ch}</div>`).join('') : '';
+  let status = '';
+  if (cs.buzz) status = `<div class="buzz-info">🔔 Игрок ${cs.buzz.player} нажал! Осталось: <b>${cs.buzz.remaining.toFixed(1)} с</b></div>`;
+  if (cs.excluded.length) status += `<div class="hint">Выбыли: ${cs.excluded.map(p => 'Игрок ' + p).join(', ')}</div>`;
+
+  let answerBlock;
+  if (state.showAnswer || state.phase === 'done'){
+    answerBlock = `<div class="answer-reveal">Ответ: ${c ? c.word : ''}</div>`;
+  } else {
+    answerBlock = `<div style="text-align:center"><button class="btn btn-ghost" onclick="state.showAnswer=true;broadcastState();render()" ${canControl ? '' : 'disabled'}>👁 Показать ответ</button></div>`;
+  }
+
+  let controls = '';
+  if (state.phase === 'picking'){
+    controls = `<button class="btn btn-start" onclick="startRoundTimer()" ${canControl ? '' : 'disabled'}>▶ Начать отсчёт (30 с)</button>`;
+  } else if (state.phase === 'answers' && cs.buzz){
+    controls = `<div class="answers">
+      <div class="ans-row">
+        <label>Ответ игрока ${cs.buzz.player}</label>
+        <input id="c-ans" class="word-input" placeholder="слово"
+               onkeydown="if(event.key==='Enter')judgeTyped()">
+        <button class="btn ok" onclick="judgeTyped()" ${canControl ? '' : 'disabled'}>Проверить ✓</button>
+        <button class="btn bad" onclick="judgeConundrum(false)" ${canControl ? '' : 'disabled'}>Неверно ✗</button>
+      </div>
+      <div class="hint">Введите слово и нажмите «Проверить» (или Enter). «Неверно» — передать время сопернику.</div>
+    </div>`;
+  } else if (state.phase === 'handover'){
+    const other = cs.excluded.includes(1) ? 2 : 1;
+    const last = cs.excluded[cs.excluded.length - 1];
+    controls = `<div class="buzz-info">Игрок ${last} ответил неверно.</div>
+      <button class="btn btn-start" onclick="handover(${other})" ${canControl ? '' : 'disabled'}>
+        Дать игроку ${other} оставшиеся ${cs.remainingTime.toFixed(1)} с
+      </button>`;
+  } else if (state.phase === 'running'){
+    controls = `<div class="hint">Идёт отсчёт — игроки нажимают «СТОП» на своих панелях.</div>`;
+  } else if (state.phase === 'done'){
+    controls = doneHTML();
+  }
+  return `<div class="board">${tiles}</div>${status}${answerBlock}<div class="controls">${controls}</div>`;
+}
+
+function doneHTML(){
+  const r = state.lastResult || [0, 0];
+  return `<div class="done-msg">
+    <div class="result-line">Игрок 1: <b class="p1c">+${r[0]}</b> &nbsp;·&nbsp; Игрок 2: <b class="p2c">+${r[1]}</b></div>
+    <button class="btn btn-next" onclick="nextRound()" ${iAmHost ? '' : 'disabled'}>
+      ${state.round >= 15 && state.scores[0] !== state.scores[1] ? 'Показать итоги 🏆' : 'Следующий раунд →'}
+    </button>
+  </div>`;
+}
+
+/* ---------- ПАНЕЛЬ ИГРОКА ---------- */
+function playerHTML(p){
+  const t = roundType(state.round);
+  const score = state.scores[p - 1];
+  let body = '';
+
+  if (t === 'letters'){
+    const tiles = Array.from({length:9}, (_, i) => {
+      const ch = state.letters[i] || '';
+      return `<div class="tile ${ch ? 'filled' : ''}">${ch}</div>`;
+    }).join('');
+    body = `<div class="p-board">${tiles}</div>`;
+    if (state.phase === 'running' || state.phase === 'answers'){
+      const dis = state.phase === 'answers' ? 'disabled' : '';
+      body += `<input class="p-input" id="p-ans${p}"
+                 value="${escapeAttr(state.answers[p - 1] || '')}"
+                 placeholder="Ваше слово" ${dis}
+                 oninput="setAnswer(${p}, this.value, 'player')">`;
+    } else if (state.phase === 'picking'){
+      body += `<div class="p-wait">Ожидание набора букв…</div>`;
+    } else if (state.phase === 'done'){
+      const r = (state.lastResult || [0,0])[p - 1];
+      body += `<div class="p-wait">Раунд окончен · +${r} очк.</div>`;
+    }
+  }
+  else if (t === 'numbers'){
+    if (!state.numbers.length){
+      body = `<div class="p-wait">Ожидание набора чисел…</div>`;
+    } else {
+      const tiles = state.numbers.map(n => `<div class="tile num filled">${n}</div>`).join('');
+      body = `<div class="p-target">Цель: <b>${state.target}</b></div>
+              <div class="p-board small">${tiles}</div>`;
+      if (state.phase === 'running' || state.phase === 'answers'){
+        const dis = state.phase === 'answers' ? 'disabled' : '';
+        body += `<input class="p-input" type="number" id="p-ans${p}"
+                   value="${escapeAttr(state.answers[p - 1] || '')}"
+                   placeholder="Ваш результат" ${dis}
+                   oninput="setAnswer(${p}, this.value, 'player')">`;
+      } else if (state.phase === 'done'){
+        const r = (state.lastResult || [0,0])[p - 1];
+        body += `<div class="p-wait">Раунд окончен · +${r} очк.</div>`;
+      }
+    }
+  }
+  else {
+    if (!state.conundrum){
+      body = `<div class="p-wait">…</div>`;
+    } else {
+      const tiles = state.conundrum.scrambled.split('').map(ch => `<div class="tile filled">${ch}</div>`).join('');
+      body = `<div class="p-board">${tiles}</div>`;
+      const cs = state.conundrumState;
+      const canBuzz = state.phase === 'running'
+        && !cs.buzz && !cs.excluded.includes(p)
+        && (!cs.activePlayer || cs.activePlayer === p);
+      let label = 'СТОП';
+      if (cs.excluded.includes(p)) label = 'ВЫ ОТВЕТИЛИ';
+      else if (cs.activePlayer && cs.activePlayer !== p) label = 'НЕ ВАШ ХОД';
+      else if (cs.buzz) label = 'ОТВЕТ…';
+      else if (state.phase === 'done') label = 'РАУНД ОКОНЧЕН';
+      body += `<button class="buzz-btn" onclick="buzz(${p})" ${canBuzz ? '' : 'disabled'}>${label}</button>`;
+    }
+  }
+
+  return `<div class="p-head">
+    <div class="p-name p${p}">Игрок ${p}</div>
+    <div class="p-timer" id="p-timer-${p}">${getRemaining().toFixed(1)}</div>
+    <div class="p-score">${score}</div>
+  </div>
+  <div class="p-body">${body}</div>`;
+}
+
+/* =========================================================
+   НАВИГАЦИЯ
+   ========================================================= */
+function setView(view){
+  if (!VIEWS.includes(view)) return;
+  const prev = currentView;
+  currentView = view;
+  if (location.hash !== '#' + view) history.replaceState(null, '', '#' + view);
+  updateNavActive();
+  if (prev !== view && ws && ws.readyState === WebSocket.OPEN){
+    iAmHost = false;
+    authError = null;
+    ws.send(JSON.stringify({ type: 'hello', role: currentView, key: getHostKey() }));
+  }
+  render();
+}
+function updateNavActive(){
+  document.querySelectorAll('.nav-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.view === currentView);
+  });
+  document.body.classList.toggle('is-host', wantsHostView() && iAmHost);
+}
+function initFromHash(){
+  const hash = location.hash.slice(1);
+  currentView = VIEWS.includes(hash) ? hash : 'all';
+  updateNavActive();
+}
+document.querySelectorAll('.nav-btn').forEach(b => {
+  b.addEventListener('click', () => setView(b.dataset.view));
+});
+window.addEventListener('hashchange', () => {
+  const hash = location.hash.slice(1);
+  if (VIEWS.includes(hash)){ currentView = hash; updateNavActive(); render(); }
+});
+
+/* =========================================================
+   BOOT
+   ========================================================= */
+function boot(){
+  initFromHash();
+  render();
+  connectWS();
+}
+boot();
+</script>
+</body>
+</html>
