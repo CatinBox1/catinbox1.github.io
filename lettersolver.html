@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Составь слова из букв — со всеми формами</title>
+    <style>
+        * { box-sizing: border-box; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+        body { max-width: 1000px; margin: 0 auto; padding: 20px; background: #f8f9fa; color: #212529; }
+        h1 { font-size: 1.8rem; margin-bottom: 0.5rem; }
+        .subtitle { color: #6c757d; margin-bottom: 1.5rem; font-size: 0.95rem; }
+        .card { background: #fff; border-radius: 12px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); margin-bottom: 20px; }
+        label { display: block; font-weight: 600; margin-bottom: 4px; font-size: 0.9rem; }
+        input[type="text"] { width: 100%; padding: 10px 12px; border: 1px solid #ced4da; border-radius: 8px; font-size: 1rem; margin-bottom: 12px; }
+        input[type="text"]:focus { outline: none; border-color: #4dabf7; box-shadow: 0 0 0 3px rgba(77,171,247,0.2); }
+        .row { display: flex; gap: 16px; flex-wrap: wrap; }
+        .row > div { flex: 1 1 180px; }
+        button { background: #228be6; color: #fff; border: none; padding: 10px 24px; border-radius: 8px; font-size: 1rem; cursor: pointer; font-weight: 500; }
+        button:hover:not(:disabled) { background: #1c7ed6; }
+        button:disabled { background: #adb5bd; cursor: not-allowed; }
+        .status { font-size: 0.9rem; color: #6c757d; margin-top: 8px; }
+        .error { color: #e03131; }
+        .results { margin-top: 16px; }
+        .word-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+        .word-item { background: #e7f5ff; color: #1971c2; padding: 6px 14px; border-radius: 20px; font-size: 0.95rem; font-weight: 500; }
+        .word-item.form { background: #f3f0ff; color: #6741d9; }
+        .legend { display: flex; gap: 16px; margin-top: 10px; font-size: 0.85rem; color: #495057; }
+        .legend-item { display: flex; align-items: center; gap: 6px; }
+        .legend-dot { width: 12px; height: 12px; border-radius: 50%; }
+    </style>
+</head>
+<body>
+
+<h1>🧩 Составь слова из букв</h1>
+<p class="subtitle">
+    Базовые слова и их словоформы (падежи, числа, роды и формы глаголов) берутся из морфологического словаря OpenCorpora. Каждая форма проверяется по доступным буквам.
+</p>
+
+<div class="card">
+    <div class="row">
+        <div>
+            <label for="letters">Набор букв</label>
+            <input type="text" id="letters" placeholder="Например: абажур" autocomplete="off">
+        </div>
+        <div>
+            <label for="required">Обязательные буквы (необязательно)</label>
+            <input type="text" id="required" placeholder="Например: ау" autocomplete="off">
+        </div>
+        <div>
+            <label for="firstLetter">Первая буква (необязательно)</label>
+            <input type="text" id="firstLetter" maxlength="1" placeholder="Например: б" autocomplete="off">
+        </div>
+    </div>
+    <button id="searchBtn" disabled>Загрузка...</button>
+    <div class="status" id="status">Загрузка списка слов…</div>
+    <div class="results" id="results"></div>
+</div>
+
+<script src="https://unpkg.com/az@0.2.3/dist/az.min.js"></script>
+
+<script>
+(function() {
+    const WORDS_URL = 'https://raw.githubusercontent.com/LussRus/Rus_words/master/UTF8/json/raw/summary.json';
+    const DICT_PATH = 'https://unpkg.com/az@0.2.3/dicts';
+
+    let trie = null;
+    let wordsReady = false;
+    let morphReady = false;
+    const formCache = new Map();
+
+    const statusEl = document.getElementById('status');
+    const searchBtn = document.getElementById('searchBtn');
+    const resultsEl = document.getElementById('results');
+
+    function normalizeWord(word) {
+        return word.toLowerCase().replace(/ё/g, 'е');
+    }
+
+    function normalizeLetters(str) {
+        return str.toLowerCase().replace(/ё/g, 'е').replace(/[^а-я]/g, '');
+    }
+
+    function isAllowedWord(word) {
+        if (typeof word !== 'string') return false;
+        word = normalizeWord(word);
+        if (!/^[а-я]+$/.test(word)) return false;
+        if (word.length < 2) return false;
+        return true;
+    }
+
+    function checkReady() {
+        if (wordsReady && morphReady) {
+            searchBtn.disabled = false;
+            searchBtn.textContent = 'Найти слова';
+            statusEl.textContent = 'Все словари загружены. Можно искать!';
+        } else {
+            searchBtn.disabled = true;
+            if (wordsReady && !morphReady) {
+                searchBtn.textContent = 'Загрузка морфологии...';
+            } else if (!wordsReady && morphReady) {
+                searchBtn.textContent = 'Загрузка слов...';
+            }
+        }
+    }
+
+    function buildTrie(words) {
+        const root = { children: {}, isWord: false };
+        for (let word of words) {
+            word = normalizeWord(word);
+            let node = root;
+            for (const ch of word) {
+                if (!node.children[ch]) node.children[ch] = { children: {}, isWord: false };
+                node = node.children[ch];
+            }
+            node.isWord = true;
+        }
+        return root;
+    }
+
+    async function loadWords() {
+        try {
+            const resp = await fetch(WORDS_URL);
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            let words = await resp.json();
+            words = words.filter(isAllowedWord);
+            words = [...new Set(words)];
+            await new Promise(r => setTimeout(r, 0));
+            trie = buildTrie(words);
+            wordsReady = true;
+            checkReady();
+        } catch (e) {
+            statusEl.innerHTML = '<span class="error">Ошибка загрузки слов: ' + e.message + '</span>';
+        }
+    }
+
+    function initMorph() {
+        if (typeof Az === 'undefined' || !Az.Morph) {
+            statusEl.innerHTML = '<span class="error">Ошибка: Az.Morph не загружен.</span>';
+            return;
+        }
+        Az.Morph.init(DICT_PATH, function(err) {
+            if (err) {
+                statusEl.innerHTML = '<span class="error">Ошибка морфологии: ' + err + '</span>';
+                return;
+            }
+            morphReady = true;
+            checkReady();
+        });
+    }
+
+    function getForms(word) {
+        word = normalizeWord(word);
+        if (formCache.has(word)) return formCache.get(word);
+
+        const forms = new Set([word]);
+
+        try {
+            const parses = Az.Morph(word) || [];
+
+            for (const parse of parses) {
+                /*
+                 * В Az.js правильный способ получить все формы лексемы —
+                 * parse.lexeme. Каждый элемент лексемы является разбором
+                 * словоформы и обычно содержит поле word.
+                 *
+                 * Раньше здесь использовалась конструкция stem + suffix.
+                 * У Az.js такой публичный способ не гарантирует корректного
+                 * восстановления всех форм и может пропускать целые парадигмы.
+                 */
+                let lexeme = parse && parse.lexeme;
+
+                // На случай сборок, где lexeme реализован как метод.
+                if (typeof lexeme === 'function') {
+                    lexeme = lexeme.call(parse);
+                }
+
+                if (Array.isArray(lexeme)) {
+                    for (const item of lexeme) {
+                        const form = typeof item === 'string'
+                            ? item
+                            : item && (item.word || item.normalized && item.normalized.word);
+
+                        if (typeof form === 'string') {
+                            forms.add(normalizeWord(form));
+                        }
+                    }
+                }
+
+                // Совместимый резервный путь: inflect() возвращает
+                // разбор с полем word. Конкретный набор граммем зависит
+                // от анализатора, поэтому основной источник — lexeme.
+                if (typeof parse.inflect === 'function' && parse.tag) {
+                    const tag = parse.tag;
+                    const grammaticalSets = [
+                        ['sing', 'nomn'], ['sing', 'gent'], ['sing', 'datv'],
+                        ['sing', 'accs'], ['sing', 'ablt'], ['sing', 'loct'],
+                        ['plur', 'nomn'], ['plur', 'gent'], ['plur', 'datv'],
+                        ['plur', 'accs'], ['plur', 'ablt'], ['plur', 'loct'],
+                        ['pres', '1per', 'sing'], ['pres', '2per', 'sing'],
+                        ['pres', '3per', 'sing'], ['pres', '1per', 'plur'],
+                        ['pres', '2per', 'plur'], ['pres', '3per', 'plur'],
+                        ['past', 'sing', 'masc'], ['past', 'sing', 'femn'],
+                        ['past', 'sing', 'neut'], ['past', 'plur']
+                    ];
+
+                    for (const grammemes of grammaticalSets) {
+                        try {
+                            const inflected = parse.inflect(grammemes);
+                            if (inflected && typeof inflected.word === 'string') {
+                                forms.add(normalizeWord(inflected.word));
+                            }
+                        } catch (_) {
+                            // Несовместимые граммемы для данной части речи пропускаем.
+                        }
+                    }
+                }
+            }
+        } catch (e) {
+            console.error('Ошибка в getForms для ' + word, e);
+        }
+
+        const arr = [...forms].filter(isAllowedWord);
+        formCache.set(word, arr);
+        return arr;
+    }
+
+        function fitsLetters(word, letterCounts) {
+        word = normalizeWord(word);
+        const counts = {};
+        for (const ch of word) {
+            counts[ch] = (counts[ch] || 0) + 1;
+            if (counts[ch] > (letterCounts[ch] || 0)) return false;
+        }
+        return true;
+    }
+
+    function searchWords(letters, required, firstLetter) {
+        if (!trie) return { base: [], all: [], formsAdded: 0 };
+
+        const letterCounts = {};
+        for (const ch of letters) letterCounts[ch] = (letterCounts[ch] || 0) + 1;
+
+        const available = { ...letterCounts };
+        const reqLetters = required.split('');
+        const first = firstLetter.charAt(0) || null;
+
+        const baseWords = [];
+        function dfs(node, currentWord) {
+            if (node.isWord && currentWord.length >= 2) {
+                if ((!first || currentWord[0] === first) &&
+                    reqLetters.every(r => currentWord.includes(r))) {
+                    baseWords.push(currentWord);
+                }
+            }
+            for (const ch in node.children) {
+                if (available[ch] > 0) {
+                    available[ch]--;
+                    dfs(node.children[ch], currentWord + ch);
+                    available[ch]++;
+                }
+            }
+        }
+        dfs(trie, '');
+
+        const uniqueBase = [...new Set(baseWords)];
+        const allSet = new Set(uniqueBase);
+
+        for (const baseWord of uniqueBase) {
+            const forms = getForms(baseWord);
+            for (const form of forms) {
+                if (!isAllowedWord(form)) continue;
+                if (!fitsLetters(form, letterCounts)) continue;
+                if (first && form[0] !== first) continue;
+                if (!reqLetters.every(r => form.includes(r))) continue;
+                allSet.add(form);
+            }
+        }
+
+        const all = [...allSet];
+        all.sort((a, b) => b.length - a.length || a.localeCompare(b));
+
+        return { base: uniqueBase, all, formsAdded: all.length - uniqueBase.length };
+    }
+
+    searchBtn.addEventListener('click', function() {
+        const letters = normalizeLetters(document.getElementById('letters').value);
+        if (!letters) return;
+        const required = normalizeLetters(document.getElementById('required').value);
+        const first = normalizeLetters(document.getElementById('firstLetter').value);
+        if (!trie) return;
+
+        searchBtn.disabled = true;
+        resultsEl.innerHTML = '<p class="status">Поиск…</p>';
+
+        setTimeout(() => {
+            try {
+                const result = searchWords(letters, required, first);
+                renderResults(result);
+            } catch (e) {
+                resultsEl.innerHTML = '<p class="error">Ошибка: ' + e.message + '</p>';
+                console.error(e);
+            } finally {
+                searchBtn.disabled = false;
+            }
+        }, 10);
+    });
+
+    function renderResults(result) {
+        const { all, base, formsAdded } = result;
+        if (all.length === 0) {
+            resultsEl.innerHTML = '<p class="status">Ничего не найдено.</p>';
+            return;
+        }
+
+        const baseSet = new Set(base);
+        let info = `Найдено слов: <strong>${all.length}</strong>`;
+        if (formsAdded > 0) info += ` (из них ${formsAdded} — словоформы)`;
+
+        const items = all.map(w => {
+            const cls = baseSet.has(w) ? 'word-item' : 'word-item form';
+            return `<span class="${cls}">${w}</span>`;
+        }).join('');
+
+        const legend = formsAdded > 0
+            ? `<div class="legend">
+                 <span class="legend-item"><span class="legend-dot" style="background:#1971c2"></span>базовое слово</span>
+                 <span class="legend-item"><span class="legend-dot" style="background:#6741d9"></span>словоформа</span>
+               </div>`
+            : '';
+
+        resultsEl.innerHTML = `<p class="status">${info}</p>${legend}<div class="word-list">${items}</div>`;
+    }
+
+    initMorph();
+    loadWords();
+})();
+</script>
+</body>
+</html>
