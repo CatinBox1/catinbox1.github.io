@@ -615,6 +615,58 @@ function initRound(){
   render();
 }
 
+  function nextRound(){
+  if (!iAmHost) return;
+  if (state.round >= 15 && state.scores[0] !== state.scores[1]){
+    state.gameOver = true;
+    broadcastState(); render();
+    return;
+  }
+  state.round++;
+  if (!state.scoreSnapshots) state.scoreSnapshots = {};
+  state.scoreSnapshots[state.round] = [...state.scores];   // счёт на старте нового раунда
+  initRound();
+}
+
+    function newGame(){
+  if (!iAmHost) return;
+  state.round = 1;
+  state.scores = [0, 0];
+  state.scoreSnapshots = { 1: [0, 0] };
+  state.gameOver = false;
+  initRound();   // initRound сам сделает broadcastState(true)
+}
+
+function previousRound(){
+  if (!iAmHost) return;
+  if (state.round <= 1) return;
+  if (!state.scoreSnapshots) state.scoreSnapshots = {};
+
+  state.round--;
+  state.gameOver = false;
+
+  // Восстанавливаем счёт на момент СТАРТА этого (предыдущего) раунда
+  if (state.scoreSnapshots[state.round]){
+    state.scores = [...state.scoreSnapshots[state.round]];
+  }
+  initRound();   // сбросит данные раунда и разошлёт всем
+}
+
+function editScore(p){
+  if (!iAmHost) return;
+  const cur = state.scores[p] | 0;
+  const raw = prompt('Очки Игрока ' + (p + 1) + ' (текущее: ' + cur + '):', cur);
+  if (raw === null) return;
+  const num = parseInt(raw, 10);
+  if (isNaN(num) || num < 0){
+    alert('Введите неотрицательное целое число');
+    return;
+  }
+  state.scores[p] = num;
+  broadcastState();
+  render();
+}
+  
 /* =========================================================
    РАУНД С БУКВАМИ
    ========================================================= */
@@ -873,16 +925,27 @@ function renderHost(){
     return `<div class="rchip ${tt} ${cls}" title="Раунд ${r}">${letter}</div>`;
   }).join('');
 
-  host.innerHTML = `
+host.innerHTML = `
     <div class="host-header">
       <div>
-        <div class="round-num">Раунд ${state.round} <span class="of">/ 15</span></div>
+        <div class="round-num">
+          Раунд ${state.round} <span class="of">/ 15</span>
+          ${iAmHost && state.round > 1
+            ? `<button class="btn-back" onclick="previousRound()" title="Вернуться к началу предыдущего раунда">← Назад</button>`
+            : ''}
+        </div>
         <div class="round-type">${typeName}</div>
       </div>
       <div class="timer-box" id="host-timer">${getRemaining().toFixed(1)}</div>
       <div class="scores">
-        <div class="score-pill p1">Игрок 1 <b>${state.scores[0]}</b></div>
-        <div class="score-pill p2">Игрок 2 <b>${state.scores[1]}</b></div>
+        <div class="score-pill p1">
+          Игрок 1 <b>${state.scores[0]}</b>
+          ${iAmHost ? `<button class="score-edit-btn" onclick="editScore(0)" title="Изменить очки">✎</button>` : ''}
+        </div>
+        <div class="score-pill p2">
+          Игрок 2 <b>${state.scores[1]}</b>
+          ${iAmHost ? `<button class="score-edit-btn" onclick="editScore(1)" title="Изменить очки">✎</button>` : ''}
+        </div>
       </div>
     </div>
     <div class="round-strip">${strip}</div>
@@ -903,11 +966,20 @@ function gameOverHTML(){
   return `<div class="game-over">
     <h1>Игра окончена</h1>
     <div class="final-scores">
-      <div class="fs p1">Игрок 1<b>${s1}</b></div>
-      <div class="fs p2">Игрок 2<b>${s2}</b></div>
+      <div class="fs p1">
+        Игрок 1<b>${s1}</b>
+        ${iAmHost ? `<button class="score-edit-btn" onclick="editScore(0)" title="Изменить очки">✎</button>` : ''}
+      </div>
+      <div class="fs p2">
+        Игрок 2<b>${s2}</b>
+        ${iAmHost ? `<button class="score-edit-btn" onclick="editScore(1)" title="Изменить очки">✎</button>` : ''}
+      </div>
     </div>
     <div class="winner">${msg}</div>
-    ${iAmHost ? `<button class="btn btn-start" onclick="newGame()">Новая игра</button>` : ''}
+    ${iAmHost ? `
+      <button class="btn btn-ghost" onclick="previousRound()" title="Вернуться к раунду 15">← Назад к 15-му раунду</button>
+      <button class="btn btn-start" onclick="newGame()">Новая игра</button>
+    ` : ''}
   </div>`;
 }
 
