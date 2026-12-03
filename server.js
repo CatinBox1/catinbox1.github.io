@@ -192,28 +192,37 @@ wss.on('connection', (ws) => {
 
     /* --- полный state: только хост --- */
     if (data.type === 'state') {
-      if (!ws.isHost) return;
-      const incoming = data.state;
-      if (!incoming) return;
+  if (!ws.isHost) return;
+  const incoming = data.state;
+  if (!incoming) return;
 
-      // слияние ответов по timestamp (на случай гонки)
-      if (currentState && currentState.answerTimestamps && incoming.answerTimestamps) {
-        for (let i = 0; i < 2; i++) {
-          const curTs = currentState.answerTimestamps[i] || 0;
-          const incTs = incoming.answerTimestamps[i] || 0;
-          if (curTs > incTs) {
-            incoming.answers[i] = currentState.answers[i];
-            incoming.answerTimestamps[i] = curTs;
-          }
-        }
+  // Явный сброс (newGame / initRound / previousRound) — не сливаем, берём как есть
+  const isReset = incoming._fullReset === true;
+  delete incoming._fullReset;
+
+  if (!isReset && currentState && currentState.answerTimestamps && incoming.answerTimestamps) {
+    for (let i = 0; i < 2; i++) {
+      const curTs = currentState.answerTimestamps[i] || 0;
+      const incTs = incoming.answerTimestamps[i] || 0;
+      if (curTs > incTs) {
+        incoming.answers[i] = currentState.answers[i];
+        incoming.answerTimestamps[i] = curTs;
       }
-
-      currentState = incoming;
-      persistState();
-      scheduleTimer();
-      broadcast();
-      return;
     }
+  }
+
+  currentState = incoming;
+  persistState();
+  scheduleTimer();
+
+  // Рассылаем — с флагом _fullReset, чтобы клиенты тоже пропустили merge
+  const payload = isReset
+    ? { type: 'state', state: { ...currentState, _fullReset: true } }
+    : { type: 'state', state: currentState };
+  const msg = JSON.stringify(payload);
+  for (const c of wss.clients) if (c.readyState === 1) c.send(msg);
+  return;
+}
 
     /* --- ответ игрока (любой клиент) --- */
     if (data.type === 'setAnswer') {
